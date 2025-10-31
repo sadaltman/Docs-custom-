@@ -1,0 +1,1050 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <pthread.h>
+#include <time.h>
+#include "common.h"
+
+#define BUF_CMD 1024
+#define BUF_DATA 4096
+
+/* Protocol keywords */
+#define KW_RES_OK "RES_OK"
+#define KW_RES_ERROR "RES_ERROR"
+#define KW_RES_DATA_START "RES_DATA_START"
+#define KW_RES_DATA_END "RES_DATA_END"
+#define KW_RES_LOCATION "RES_LOCATION"
+
+#define KW_ACK_REGISTER "ACK_REGISTER"
+#define KW_ACK_CREATE "ACK_CREATE"
+#define KW_ACK_DELETE "ACK_DELETE"
+
+#define KW_REGISTER "REGISTER"
+#define KW_REGISTER_SS "REGISTER_SS"
+#define KW_REGISTER_SS_FILE "REGISTER_SS_FILE"
+#define KW_REGISTER_SS_DONE "REGISTER_SS_DONE"
+
+#define KW_CMD_CREATE "CMD_CREATE"
+#define KW_CMD_DELETE "CMD_DELETE"
+#define KW_REQ_READ_NS_INTERNAL "REQ_READ __NS_INTERNAL__"
+// Metadata sync commands to Storage Server
+#define KW_CMD_META_ADD "CMD_META_ADD"
+#define KW_CMD_META_REM "CMD_META_REM"
+
+/* Data structures */
+typedef struct {
+    int socket_fd;
+    char username[50];
+} ClientInfo;
+
+typedef struct StorageServerInfo {
+    int socket_fd;
+    char ip[50];
+    int client_port;
+    pthread_mutex_t socket_lock;
+} StorageServerInfo;
+
+typedef struct {
+    char owner[50];
+    char read_access_users[10][50];
+    char write_access_users[10][50];
+    int read_count;
+    int write_count;
+} FileMeta;
+
+typedef struct {
+    StorageServerInfo* ss;
+} FileLocation;
+
+/* Simple array-based LRU cache for file -> ss */
+typedef struct {
+    char name[100];
+    StorageServerInfo* ss;
+    time_t last_used;
+} CacheEntry;
+
+static CacheEntry lru[128];
+static int lru_count = 0;
+static pthread_mutex_t lru_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Global state */
+static StorageServerInfo* ss_list[100];
+static int ss_count = 0;
+static pthread_mutex_t ss_list_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static FileLocation file_map[1000];
+static char file_map_names[1000][100];
+static int file_map_count = 0;
+static pthread_mutex_t file_map_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static FileMeta file_meta_map[1000];
+static char file_meta_map_names[1000][100];
+static int file_meta_map_count = 0;
+static pthread_mutex_t file_meta_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static char user_list[100][50];
+static int user_count = 0;
+static pthread_mutex_t user_list_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Forward declarations */
+void log_message(char* message);
+void* handle_storage_server(void* arg);
+void* handle_client(void* arg);
+void cleanup_ss(StorageServerInfo* ss);
+
+/* Client handlers */
+void do_view(ClientInfo* ci, char** args);
+void do_list_users(ClientInfo* ci, char** args);
+void do_info(ClientInfo* ci, char** args);
+void do_addaccess(ClientInfo* ci, char** args);
+void do_remaccess(ClientInfo* ci, char** args);
+void do_create(ClientInfo* ci, char** args);
+void do_delete(ClientInfo* ci, char** args);
+void do_location(ClientInfo* ci, char** args);
+void do_exec(ClientInfo* ci, char** args);
+
+/* Utilities */
+static int send_all(int fd, const char* buf, size_t len) {
+    size_t total = 0;
+    while (total < len) {
+        ssize_t n = send(fd, buf + total, len - total, 0);
+        if (n <= 0) return -1;
+        total += (size_t)n;
+    }
+    return 0;
+}
+
+static int send_line(int fd, const char* s) {
+    return send_all(fd, s, strlen(s));
+}
+
+static void trim_newline(char* s) {
+    if (!s) return;
+    size_t n = strlen(s);
+    if (n && s[n-1] == '\n') s[n-1] = '\0';
+}
+
+static int has_user(char list[][50], int count, const char* user) {
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(list[i], user) == 0) return 1;
+    }
+    return 0;
+}
+
+static int file_index_by_name(const char* name) {
+    for (int i = 0; i < file_map_count; ++i) {
+        if (strcmp(file_map_names[i], name) == 0) return i;
+    }
+    return -1;
+}
+
+static int meta_index_by_name(const char* name) {
+    for (int i = 0; i < file_meta_map_count; ++i) {
+        if (strcmp(file_meta_map_names[i], name) == 0) return i;
+    }
+    return -1;
+}
+
+static StorageServerInfo* lru_get(const char* name, int* hit) {
+    pthread_mutex_lock(&lru_mutex);
+    StorageServerInfo* ss = NULL;
+    *hit = 0;
+    for (int i = 0; i < lru_count; ++i) {
+        if (strcmp(lru[i].name, name) == 0) {
+            lru[i].last_used = time(NULL);
+            ss = lru[i].ss;
+            *hit = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&lru_mutex);
+    return ss;
+}
+
+static void lru_put(const char* name, StorageServerInfo* ss) {
+    pthread_mutex_lock(&lru_mutex);
+    // update if exists
+    for (int i = 0; i < lru_count; ++i) {
+        if (strcmp(lru[i].name, name) == 0) {
+            lru[i].ss = ss;
+            lru[i].last_used = time(NULL);
+            pthread_mutex_unlock(&lru_mutex);
+            return;
+        }
+    }
+    if (lru_count < (int)(sizeof(lru)/sizeof(lru[0]))) {
+        strncpy(lru[lru_count].name, name, sizeof(lru[lru_count].name)-1);
+        lru[lru_count].name[sizeof(lru[lru_count].name)-1] = '\0';
+        lru[lru_count].ss = ss;
+        lru[lru_count].last_used = time(NULL);
+        lru_count++;
+    } else {
+        // evict LRU
+        int evict = 0;
+        for (int i = 1; i < lru_count; ++i) {
+            if (lru[i].last_used < lru[evict].last_used) evict = i;
+        }
+        strncpy(lru[evict].name, name, sizeof(lru[evict].name)-1);
+        lru[evict].name[sizeof(lru[evict].name)-1] = '\0';
+        lru[evict].ss = ss;
+        lru[evict].last_used = time(NULL);
+    }
+    pthread_mutex_unlock(&lru_mutex);
+}
+
+void log_message(char* message) {
+    time_t now = time(NULL);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    char ts[32];
+    strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+    printf("[%s] %s\n", ts, message);
+    fflush(stdout);
+}
+
+static void* client_thread_entry(void* arg) { return handle_client(arg); }
+static void* ss_thread_entry(void* arg) { return handle_storage_server(arg); }
+
+int main(int argc, char *argv[]) {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: ./nameserver <port>\n");
+        return EXIT_FAILURE;
+    }
+
+    int port = atoi(argv[1]);
+
+    int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd < 0) {
+        perror("socket");
+        return EXIT_FAILURE;
+    }
+
+    int opt = 1;
+    setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_port = htons((uint16_t)port);
+
+    if (bind(listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        perror("bind");
+        close(listen_fd);
+        return EXIT_FAILURE;
+    }
+
+    if (listen(listen_fd, 128) < 0) {
+        perror("listen");
+        close(listen_fd);
+        return EXIT_FAILURE;
+    }
+
+    log_message("Name Server listening...");
+
+    while (1) {
+        struct sockaddr_in cli;
+        socklen_t clilen = sizeof(cli);
+        int conn_fd = accept(listen_fd, (struct sockaddr*)&cli, &clilen);
+        if (conn_fd < 0) {
+            perror("accept");
+            continue;
+        }
+
+        char first[BUF_CMD + 1];
+        ssize_t n = recv(conn_fd, first, BUF_CMD, 0);
+        if (n <= 0) {
+            close(conn_fd);
+            continue;
+        }
+        first[n] = '\0';
+
+        if (strncmp(first, KW_REGISTER " ", strlen(KW_REGISTER) + 1) == 0) {
+            // Client
+            ClientInfo* ci = (ClientInfo*)calloc(1, sizeof(ClientInfo));
+            ci->socket_fd = conn_fd;
+            // Store the first line inside ci for parsing in thread
+            pthread_t tid;
+            // We pass a small buffer containing the first line and fd packed; instead, reuse ci and read again in thread: store first line in username temporarily.
+            // To keep it simple, put first line into username; handler will parse and overwrite.
+            strncpy(ci->username, first, sizeof(ci->username)-1);
+            pthread_create(&tid, NULL, client_thread_entry, (void*)ci);
+            pthread_detach(tid);
+        } else if (strncmp(first, KW_REGISTER_SS " ", strlen(KW_REGISTER_SS) + 1) == 0) {
+            // Storage Server
+            StorageServerInfo* ss = (StorageServerInfo*)calloc(1, sizeof(StorageServerInfo));
+            ss->socket_fd = conn_fd;
+            // Temporarily use ip buffer to stash first line for thread to parse
+            strncpy(ss->ip, first, sizeof(ss->ip)-1);
+            pthread_t tid;
+            pthread_create(&tid, NULL, ss_thread_entry, (void*)ss);
+            pthread_detach(tid);
+        } else {
+            // Unknown; close
+            const char* err = KW_RES_ERROR " Unknown first message\n";
+            send_line(conn_fd, err);
+            close(conn_fd);
+        }
+    }
+
+    close(listen_fd);
+    return EXIT_SUCCESS;
+}
+
+void* handle_storage_server(void* arg) {
+    StorageServerInfo* ss = (StorageServerInfo*)arg;
+
+    // Parse first message stored in ss->ip
+    char first[BUF_CMD+1];
+    strncpy(first, ss->ip, sizeof(first)-1);
+    first[sizeof(first)-1] = '\0';
+
+    char* saveptr = NULL;
+    char* tok = strtok_r(first, " \n", &saveptr); // REGISTER_SS
+    tok = strtok_r(NULL, " \n", &saveptr); // ip
+    if (!tok) {
+        close(ss->socket_fd);
+        free(ss);
+        pthread_exit(NULL);
+    }
+    strncpy(ss->ip, tok, sizeof(ss->ip)-1);
+    ss->ip[sizeof(ss->ip)-1] = '\0';
+    tok = strtok_r(NULL, " \n", &saveptr); // port
+    if (!tok) {
+        close(ss->socket_fd);
+        free(ss);
+        pthread_exit(NULL);
+    }
+    ss->client_port = atoi(tok);
+
+    pthread_mutex_init(&ss->socket_lock, NULL);
+
+    // Add to ss_list
+    pthread_mutex_lock(&ss_list_mutex);
+    if (ss_count < (int)(sizeof(ss_list)/sizeof(ss_list[0]))) {
+        ss_list[ss_count++] = ss;
+    }
+    pthread_mutex_unlock(&ss_list_mutex);
+
+    send_line(ss->socket_fd, KW_ACK_REGISTER "\n");
+
+    char logbuf[256];
+    snprintf(logbuf, sizeof(logbuf), "SS connected: %s:%d fd=%d", ss->ip, ss->client_port, ss->socket_fd);
+    log_message(logbuf);
+
+    // Receive file registrations
+    while (1) {
+        char buf[BUF_CMD+1];
+        ssize_t n = recv(ss->socket_fd, buf, BUF_CMD, 0);
+        if (n <= 0) {
+            log_message("SS disconnected during registration.");
+            cleanup_ss(ss);
+            pthread_exit(NULL);
+        }
+        buf[n] = '\0';
+        if (strncmp(buf, KW_REGISTER_SS_FILE " ", strlen(KW_REGISTER_SS_FILE) + 1) == 0) {
+            char* sp = NULL;
+            strtok_r(buf, " \n", &sp); // REGISTER_SS_FILE
+            char* fname = strtok_r(NULL, " \n", &sp);
+            // Optional extended metadata: OWNER <owner> R <rcount> <r...> W <wcount> <w...>
+            char owner[50] = {0};
+            int rcount = 0, wcount = 0;
+            char rusers[10][50];
+            char wusrs[10][50];
+            for (int i = 0; i < 10; ++i) { rusers[i][0] = '\0'; wusrs[i][0] = '\0'; }
+            char* tok = strtok_r(NULL, " \n", &sp);
+            if (tok && strcmp(tok, "OWNER") == 0) {
+                char* own = strtok_r(NULL, " \n", &sp);
+                if (own) { strncpy(owner, own, sizeof(owner)-1); owner[sizeof(owner)-1] = '\0'; }
+                tok = strtok_r(NULL, " \n", &sp);
+            }
+            if (tok && strcmp(tok, "R") == 0) {
+                char* rc = strtok_r(NULL, " \n", &sp); rcount = rc ? atoi(rc) : 0;
+                for (int i = 0; i < rcount && i < 10; ++i) {
+                    char* u = strtok_r(NULL, " \n", &sp);
+                    if (!u) break; strncpy(rusers[i], u, 49); rusers[i][49] = '\0';
+                }
+                tok = strtok_r(NULL, " \n", &sp);
+            }
+            if (tok && strcmp(tok, "W") == 0) {
+                char* wc = strtok_r(NULL, " \n", &sp); wcount = wc ? atoi(wc) : 0;
+                for (int i = 0; i < wcount && i < 10; ++i) {
+                    char* u = strtok_r(NULL, " \n", &sp);
+                    if (!u) break; strncpy(wusrs[i], u, 49); wusrs[i][49] = '\0';
+                }
+            }
+
+            if (fname) {
+                // Register file location
+                pthread_mutex_lock(&file_map_mutex);
+                if (file_map_count < (int)(sizeof(file_map)/sizeof(file_map[0]))) {
+                    strncpy(file_map_names[file_map_count], fname, sizeof(file_map_names[file_map_count])-1);
+                    file_map_names[file_map_count][sizeof(file_map_names[file_map_count])-1] = '\0';
+                    file_map[file_map_count].ss = ss;
+                    file_map_count++;
+                }
+                pthread_mutex_unlock(&file_map_mutex);
+
+                // Register/Update metadata
+                pthread_mutex_lock(&file_meta_mutex);
+                int mi = meta_index_by_name(fname);
+                if (mi < 0 && file_meta_map_count < (int)(sizeof(file_meta_map)/sizeof(file_meta_map[0]))) {
+                    strncpy(file_meta_map_names[file_meta_map_count], fname, sizeof(file_meta_map_names[file_meta_map_count]) - 1);
+                    file_meta_map_names[file_meta_map_count][sizeof(file_meta_map_names[file_meta_map_count]) - 1] = '\0';
+                    mi = file_meta_map_count++;
+                    memset(&file_meta_map[mi], 0, sizeof(FileMeta));
+                }
+                if (mi >= 0) {
+                    FileMeta* fm = &file_meta_map[mi];
+                    if (owner[0]) { strncpy(fm->owner, owner, sizeof(fm->owner)-1); fm->owner[sizeof(fm->owner)-1] = '\0'; }
+                    fm->read_count = (rcount > 10 ? 10 : rcount);
+                    for (int i = 0; i < fm->read_count; ++i) { strncpy(fm->read_access_users[i], rusers[i], 49); fm->read_access_users[i][49] = '\0'; }
+                    fm->write_count = (wcount > 10 ? 10 : wcount);
+                    for (int i = 0; i < fm->write_count; ++i) { strncpy(fm->write_access_users[i], wusrs[i], 49); fm->write_access_users[i][49] = '\0'; }
+                }
+                pthread_mutex_unlock(&file_meta_mutex);
+            }
+        } else if (strncmp(buf, KW_REGISTER_SS_DONE, strlen(KW_REGISTER_SS_DONE)) == 0) {
+            log_message("SS registration complete.");
+            break;
+        } else {
+            // Ignore unknown during registration phase
+        }
+    }
+
+    // Monitor disconnect
+    while (1) {
+        char tmp[64];
+        ssize_t n = recv(ss->socket_fd, tmp, sizeof(tmp), 0);
+        if (n <= 0) {
+            log_message("SS disconnected.");
+            cleanup_ss(ss);
+            pthread_exit(NULL);
+        }
+    }
+}
+
+void cleanup_ss(StorageServerInfo* ss) {
+    // Remove from ss_list
+    pthread_mutex_lock(&ss_list_mutex);
+    int pos = -1;
+    for (int i = 0; i < ss_count; ++i) {
+        if (ss_list[i] == ss) { pos = i; break; }
+    }
+    if (pos >= 0) {
+        for (int i = pos; i < ss_count - 1; ++i) ss_list[i] = ss_list[i+1];
+        ss_count--;
+    }
+    pthread_mutex_unlock(&ss_list_mutex);
+
+    // Remove file_map entries and related metadata
+    pthread_mutex_lock(&file_map_mutex);
+    pthread_mutex_lock(&file_meta_mutex);
+
+    int i = 0;
+    while (i < file_map_count) {
+        if (file_map[i].ss == ss) {
+            // remove metadata if exists
+            int mi = meta_index_by_name(file_map_names[i]);
+            if (mi >= 0) {
+                for (int k = mi; k < file_meta_map_count - 1; ++k) {
+                    file_meta_map[k] = file_meta_map[k+1];
+                    strcpy(file_meta_map_names[k], file_meta_map_names[k+1]);
+                }
+                file_meta_map_count--;
+            }
+            // remove file_map entry
+            for (int j = i; j < file_map_count - 1; ++j) {
+                file_map[j] = file_map[j+1];
+                strcpy(file_map_names[j], file_map_names[j+1]);
+            }
+            file_map_count--;
+        } else {
+            i++;
+        }
+    }
+
+    pthread_mutex_unlock(&file_meta_mutex);
+    pthread_mutex_unlock(&file_map_mutex);
+
+    char logbuf[256];
+    snprintf(logbuf, sizeof(logbuf), "Cleaned up SS %s:%d", ss->ip, ss->client_port);
+    log_message(logbuf);
+
+    close(ss->socket_fd);
+    pthread_mutex_destroy(&ss->socket_lock);
+    free(ss);
+}
+
+void* handle_client(void* arg) {
+    ClientInfo* ci = (ClientInfo*)arg;
+
+    // Parse first message stored in ci->username
+    char first[BUF_CMD+1];
+    strncpy(first, ci->username, sizeof(first)-1);
+    first[sizeof(first)-1] = '\0';
+
+    char* saveptr = NULL;
+    char* tok = strtok_r(first, " \n", &saveptr); // REGISTER
+    tok = strtok_r(NULL, " \n", &saveptr); // username
+    if (!tok) {
+        close(ci->socket_fd);
+        free(ci);
+        pthread_exit(NULL);
+    }
+    strncpy(ci->username, tok, sizeof(ci->username)-1);
+    ci->username[sizeof(ci->username)-1] = '\0';
+
+    // Add to user list (deduplicate by username)
+    pthread_mutex_lock(&user_list_mutex);
+    if (!has_user(user_list, user_count, ci->username)) {
+        if (user_count < (int)(sizeof(user_list)/sizeof(user_list[0]))) {
+            strncpy(user_list[user_count], ci->username, sizeof(user_list[user_count])-1);
+            user_list[user_count][sizeof(user_list[user_count])-1] = '\0';
+            user_count++;
+        }
+    }
+    pthread_mutex_unlock(&user_list_mutex);
+
+    send_line(ci->socket_fd, KW_RES_OK " Welcome!\n");
+
+    char logbuf[256];
+    snprintf(logbuf, sizeof(logbuf), "Client connected: %s fd=%d", ci->username, ci->socket_fd);
+    log_message(logbuf);
+
+    char buf[BUF_CMD+1];
+    while (1) {
+        ssize_t n = recv(ci->socket_fd, buf, BUF_CMD, 0);
+        if (n <= 0) {
+            snprintf(logbuf, sizeof(logbuf), "Client disconnected: %s fd=%d", ci->username, ci->socket_fd);
+            log_message(logbuf);
+            close(ci->socket_fd);
+            free(ci);
+            pthread_exit(NULL);
+        }
+        buf[n] = '\0';
+
+        snprintf(logbuf, sizeof(logbuf), "Received from %s: %s", ci->username, buf);
+        log_message(logbuf);
+
+        char* sp = NULL;
+        char* cmd = strtok_r(buf, " \n", &sp);
+        if (!cmd) continue;
+
+        if (strcmp(cmd, "REQ_VIEW") == 0) {
+            // Expect: REQ_VIEW <username> <flags>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* flag = strtok_r(NULL, " \n", &sp);
+            (void)user; // username from ci is authoritative
+            char* flags[2] = {flag, NULL};
+            do_view(ci, flags);
+        } else if (strcmp(cmd, "REQ_LIST_USERS") == 0) {
+            do_list_users(ci, NULL);
+        } else if (strcmp(cmd, "REQ_INFO") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            (void)user; // username already in ci
+            char* a[2] = {fname, NULL};
+            do_info(ci, a);
+        } else if (strcmp(cmd, "REQ_ADDACCESS") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* target = strtok_r(NULL, " \n", &sp);
+            char* flag = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[4] = {fname, target, flag, NULL};
+            do_addaccess(ci, a);
+        } else if (strcmp(cmd, "REQ_REMACCESS") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* target = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[3] = {fname, target, NULL};
+            do_remaccess(ci, a);
+        } else if (strcmp(cmd, "REQ_CREATE") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[2] = {fname, NULL};
+            do_create(ci, a);
+        } else if (strcmp(cmd, "REQ_DELETE") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[2] = {fname, NULL};
+            do_delete(ci, a);
+        } else if (strcmp(cmd, "REQ_LOCATION") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* op = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[3] = {fname, op, NULL};
+            do_location(ci, a);
+        } else if (strcmp(cmd, "REQ_EXEC") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[2] = {fname, NULL};
+            do_exec(ci, a);
+        } else {
+            send_line(ci->socket_fd, KW_RES_ERROR " Unknown command\n");
+        }
+    }
+}
+
+/* Handler implementations */
+static int user_has_read(const FileMeta* fm, const char* user) {
+    if (strcmp(fm->owner, user) == 0) return 1;
+    if (has_user((char(*)[50])fm->read_access_users, fm->read_count, user)) return 1;
+    if (has_user((char(*)[50])fm->write_access_users, fm->write_count, user)) return 1;
+    return 0;
+}
+
+static int user_has_write(const FileMeta* fm, const char* user) {
+    if (strcmp(fm->owner, user) == 0) return 1;
+    if (has_user((char(*)[50])fm->write_access_users, fm->write_count, user)) return 1;
+    return 0;
+}
+
+void do_view(ClientInfo* ci, char** args) {
+    const char* flag = (args && args[0]) ? args[0] : "NULL";
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+
+    pthread_mutex_lock(&file_map_mutex);
+    pthread_mutex_lock(&file_meta_mutex);
+    for (int i = 0; i < file_map_count; ++i) {
+        int show = 0;
+        if (strcmp(flag, "-a") == 0 || strcmp(flag, "-al") == 0) {
+            show = 1;
+        } else {
+            // check access for this user
+            int mi = meta_index_by_name(file_map_names[i]);
+            if (mi >= 0 && user_has_read(&file_meta_map[mi], ci->username)) show = 1;
+        }
+        if (show) {
+            char line[256];
+            if (strcmp(flag, "-l") == 0 || strcmp(flag, "-al") == 0) {
+                // Minimal details (since true stats are SS-side). Show owner.
+                int mi = meta_index_by_name(file_map_names[i]);
+                const char* owner = (mi >= 0) ? file_meta_map[mi].owner : "-";
+                snprintf(line, sizeof(line), "%s\towner=%s\n", file_map_names[i], owner);
+            } else {
+                snprintf(line, sizeof(line), "--> %s\n", file_map_names[i]);
+            }
+            send_line(ci->socket_fd, line);
+        }
+    }
+    pthread_mutex_unlock(&file_meta_mutex);
+    pthread_mutex_unlock(&file_map_mutex);
+
+    send_line(ci->socket_fd, KW_RES_DATA_END "\n");
+}
+
+void do_list_users(ClientInfo* ci, char** args) {
+    (void)args;
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+    pthread_mutex_lock(&user_list_mutex);
+    for (int i = 0; i < user_count; ++i) {
+        char line[64];
+        snprintf(line, sizeof(line), "--> %s\n", user_list[i]);
+        send_line(ci->socket_fd, line);
+    }
+    pthread_mutex_unlock(&user_list_mutex);
+    send_line(ci->socket_fd, KW_RES_DATA_END "\n");
+}
+
+void do_info(ClientInfo* ci, char** args) {
+    const char* fname = (args && args[0]) ? args[0] : NULL;
+    if (!fname) { send_line(ci->socket_fd, KW_RES_ERROR " Usage: REQ_INFO <user> <file>\n"); return; }
+
+    pthread_mutex_lock(&file_map_mutex);
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname);
+    int fi = file_index_by_name(fname);
+    if (mi < 0 || fi < 0) {
+        pthread_mutex_unlock(&file_meta_mutex);
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " File not found\n");
+        return;
+    }
+    if (!user_has_read(&file_meta_map[mi], ci->username)) {
+        pthread_mutex_unlock(&file_meta_mutex);
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Access denied\n");
+        return;
+    }
+
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+    char line[256];
+    snprintf(line, sizeof(line), "--> File: %s\n", fname);
+    send_line(ci->socket_fd, line);
+    snprintf(line, sizeof(line), "--> Owner: %s\n", file_meta_map[mi].owner);
+    send_line(ci->socket_fd, line);
+    // Additional metadata like timestamps/sizes would need SS; we keep placeholders
+    snprintf(line, sizeof(line), "--> Access: %s (RW)", file_meta_map[mi].owner);
+    send_line(ci->socket_fd, line);
+    send_line(ci->socket_fd, "\n");
+    send_line(ci->socket_fd, KW_RES_DATA_END "\n");
+
+    pthread_mutex_unlock(&file_meta_mutex);
+    pthread_mutex_unlock(&file_map_mutex);
+}
+
+void do_addaccess(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    const char* target = args ? args[1] : NULL;
+    const char* flag = args ? args[2] : NULL;
+    if (!fname || !target || !flag) { send_line(ci->socket_fd, KW_RES_ERROR " Usage: REQ_ADDACCESS <user> <file> <target> <flag>\n"); return; }
+
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname);
+    if (mi < 0) { pthread_mutex_unlock(&file_meta_mutex); send_line(ci->socket_fd, KW_RES_ERROR " File not found\n"); return; }
+    FileMeta* fm = &file_meta_map[mi];
+    if (strcmp(fm->owner, ci->username) != 0) {
+        pthread_mutex_unlock(&file_meta_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Only the owner can change permissions.\n");
+        return;
+    }
+    if (strcmp(flag, "-R") == 0) {
+        if (fm->read_count < 10) strncpy(fm->read_access_users[fm->read_count++], target, 49);
+    } else if (strcmp(flag, "-W") == 0) {
+        if (fm->write_count < 10) strncpy(fm->write_access_users[fm->write_count++], target, 49);
+    } else {
+        pthread_mutex_unlock(&file_meta_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Invalid flag\n");
+        return;
+    }
+    pthread_mutex_unlock(&file_meta_mutex);
+
+    // Persist to SS meta
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname);
+    StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
+    pthread_mutex_unlock(&file_map_mutex);
+    if (ss) {
+        pthread_mutex_lock(&ss->socket_lock);
+        char cmd[BUF_CMD];
+        // CMD_META_ADD <file> <R|W> <user>
+        char rw = (strcmp(flag, "-R") == 0) ? 'R' : 'W';
+        snprintf(cmd, sizeof(cmd), KW_CMD_META_ADD " %s %c %s\n", fname, rw, target);
+        send_line(ss->socket_fd, cmd);
+        pthread_mutex_unlock(&ss->socket_lock);
+    }
+
+    send_line(ci->socket_fd, KW_RES_OK " Access granted.\n");
+}
+
+void do_remaccess(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    const char* target = args ? args[1] : NULL;
+    if (!fname || !target) { send_line(ci->socket_fd, KW_RES_ERROR " Usage: REQ_REMACCESS <user> <file> <target>\n"); return; }
+
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname);
+    if (mi < 0) { pthread_mutex_unlock(&file_meta_mutex); send_line(ci->socket_fd, KW_RES_ERROR " File not found\n"); return; }
+    FileMeta* fm = &file_meta_map[mi];
+    if (strcmp(fm->owner, ci->username) != 0) {
+        pthread_mutex_unlock(&file_meta_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Only the owner can change permissions.\n");
+        return;
+    }
+    // remove from read and write lists
+    for (int i = 0; i < fm->read_count; ++i) {
+        if (strcmp(fm->read_access_users[i], target) == 0) {
+            for (int j = i; j < fm->read_count - 1; ++j)
+                strcpy(fm->read_access_users[j], fm->read_access_users[j+1]);
+            fm->read_count--;
+            break;
+        }
+    }
+    for (int i = 0; i < fm->write_count; ++i) {
+        if (strcmp(fm->write_access_users[i], target) == 0) {
+            for (int j = i; j < fm->write_count - 1; ++j)
+                strcpy(fm->write_access_users[j], fm->write_access_users[j+1]);
+            fm->write_count--;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&file_meta_mutex);
+
+    // Persist to SS meta (remove from both R and W)
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname);
+    StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
+    pthread_mutex_unlock(&file_map_mutex);
+    if (ss) {
+        pthread_mutex_lock(&ss->socket_lock);
+        char cmd[BUF_CMD];
+        snprintf(cmd, sizeof(cmd), KW_CMD_META_REM " %s R %s\n", fname, target);
+        send_line(ss->socket_fd, cmd);
+        snprintf(cmd, sizeof(cmd), KW_CMD_META_REM " %s W %s\n", fname, target);
+        send_line(ss->socket_fd, cmd);
+        pthread_mutex_unlock(&ss->socket_lock);
+    }
+
+    send_line(ci->socket_fd, KW_RES_OK " Access removed.\n");
+}
+
+void do_create(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    if (!fname) { send_line(ci->socket_fd, KW_RES_ERROR " Usage: REQ_CREATE <user> <file>\n"); return; }
+
+    pthread_mutex_lock(&file_map_mutex);
+    if (file_index_by_name(fname) >= 0) {
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " File already exists.\n");
+        return;
+    }
+
+    // Pick an SS (round-robin)
+    pthread_mutex_lock(&ss_list_mutex);
+    if (ss_count == 0) {
+        pthread_mutex_unlock(&ss_list_mutex);
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " No Storage Server available.\n");
+        return;
+    }
+    StorageServerInfo* ss = ss_list[file_map_count % ss_count];
+    pthread_mutex_unlock(&ss_list_mutex);
+
+    // Borrow SS socket
+    pthread_mutex_lock(&ss->socket_lock);
+    char cmd[BUF_CMD];
+    snprintf(cmd, sizeof(cmd), KW_CMD_CREATE " %s %s\n", fname, ci->username);
+    if (send_line(ss->socket_fd, cmd) < 0) {
+        pthread_mutex_unlock(&ss->socket_lock);
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Failed to contact Storage Server.\n");
+        return;
+    }
+    char ack[BUF_CMD+1];
+    ssize_t n = recv(ss->socket_fd, ack, BUF_CMD, 0);
+    pthread_mutex_unlock(&ss->socket_lock);
+    if (n <= 0) {
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Storage Server not responding.\n");
+        return;
+    }
+    ack[n] = '\0';
+    if (strncmp(ack, KW_ACK_CREATE, strlen(KW_ACK_CREATE)) != 0) {
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Storage Server failed.\n");
+        return;
+    }
+
+    // Update maps
+    if (file_map_count < (int)(sizeof(file_map)/sizeof(file_map[0]))) {
+        strncpy(file_map_names[file_map_count], fname, sizeof(file_map_names[file_map_count])-1);
+        file_map_names[file_map_count][sizeof(file_map_names[file_map_count])-1] = '\0';
+        file_map[file_map_count].ss = ss;
+        file_map_count++;
+    }
+    if (file_meta_map_count < (int)(sizeof(file_meta_map)/sizeof(file_meta_map[0]))) {
+        strncpy(file_meta_map_names[file_meta_map_count], fname, sizeof(file_meta_map_names[file_meta_map_count])-1);
+        file_meta_map_names[file_meta_map_count][sizeof(file_meta_map_names[file_meta_map_count])-1] = '\0';
+        FileMeta* fm = &file_meta_map[file_meta_map_count++];
+        memset(fm, 0, sizeof(*fm));
+        strncpy(fm->owner, ci->username, sizeof(fm->owner)-1);
+    }
+
+    pthread_mutex_unlock(&file_map_mutex);
+
+    send_line(ci->socket_fd, KW_RES_OK " File Created.\n");
+}
+
+void do_delete(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    if (!fname) { send_line(ci->socket_fd, KW_RES_ERROR " Usage: REQ_DELETE <user> <file>\n"); return; }
+
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname);
+    if (fi < 0) {
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " File not found.\n");
+        return;
+    }
+
+    // check owner
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname);
+    if (mi < 0 || strcmp(file_meta_map[mi].owner, ci->username) != 0) {
+        pthread_mutex_unlock(&file_meta_mutex);
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Only owner can delete.\n");
+        return;
+    }
+    pthread_mutex_unlock(&file_meta_mutex);
+
+    StorageServerInfo* ss = file_map[fi].ss;
+
+    // Borrow socket
+    pthread_mutex_lock(&ss->socket_lock);
+    char cmd[BUF_CMD];
+    snprintf(cmd, sizeof(cmd), KW_CMD_DELETE " %s %s\n", fname, ci->username);
+    if (send_line(ss->socket_fd, cmd) < 0) {
+        pthread_mutex_unlock(&ss->socket_lock);
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Failed to contact Storage Server.\n");
+        return;
+    }
+    char ack[BUF_CMD+1];
+    ssize_t n = recv(ss->socket_fd, ack, BUF_CMD, 0);
+    pthread_mutex_unlock(&ss->socket_lock);
+    if (n <= 0) {
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Storage Server not responding.\n");
+        return;
+    }
+    ack[n] = '\0';
+    if (strncmp(ack, KW_ACK_DELETE, strlen(KW_ACK_DELETE)) != 0) {
+        pthread_mutex_unlock(&file_map_mutex);
+        send_line(ci->socket_fd, KW_RES_ERROR " Storage Server failed.\n");
+        return;
+    }
+
+    // Remove from maps
+    for (int j = fi; j < file_map_count - 1; ++j) {
+        file_map[j] = file_map[j+1];
+        strcpy(file_map_names[j], file_map_names[j+1]);
+    }
+    file_map_count--;
+
+    mi = meta_index_by_name(fname);
+    if (mi >= 0) {
+        for (int j = mi; j < file_meta_map_count - 1; ++j) {
+            file_meta_map[j] = file_meta_map[j+1];
+            strcpy(file_meta_map_names[j], file_meta_map_names[j+1]);
+        }
+        file_meta_map_count--;
+    }
+
+    pthread_mutex_unlock(&file_map_mutex);
+
+    send_line(ci->socket_fd, KW_RES_OK " File Deleted.\n");
+}
+
+void do_location(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    const char* op = args ? args[1] : NULL; // READ/WRITE/STREAM
+    if (!fname || !op) { send_line(ci->socket_fd, KW_RES_ERROR " Usage: REQ_LOCATION <user> <file> <op>\n"); return; }
+
+    int cache_hit = 0;
+    StorageServerInfo* ss = lru_get(fname, &cache_hit);
+    if (!ss) {
+        pthread_mutex_lock(&file_map_mutex);
+        int fi = file_index_by_name(fname);
+        if (fi >= 0) ss = file_map[fi].ss;
+        pthread_mutex_unlock(&file_map_mutex);
+        if (!ss) { send_line(ci->socket_fd, KW_RES_ERROR " File not found\n"); return; }
+        lru_put(fname, ss);
+    }
+
+    // Permission check
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname);
+    if (mi < 0) { pthread_mutex_unlock(&file_meta_mutex); send_line(ci->socket_fd, KW_RES_ERROR " File not found\n"); return; }
+    int allowed = 0;
+    if (strcmp(op, "READ") == 0 || strcmp(op, "STREAM") == 0) allowed = user_has_read(&file_meta_map[mi], ci->username);
+    else if (strcmp(op, "WRITE") == 0) allowed = user_has_write(&file_meta_map[mi], ci->username);
+    pthread_mutex_unlock(&file_meta_mutex);
+
+    if (!allowed) { send_line(ci->socket_fd, KW_RES_ERROR " Access denied\n"); return; }
+
+    char line[128];
+    snprintf(line, sizeof(line), KW_RES_LOCATION " %s %d\n", ss->ip, ss->client_port);
+    send_line(ci->socket_fd, line);
+
+    char logbuf[128];
+    snprintf(logbuf, sizeof(logbuf), "LOCATION %s: %s\n", cache_hit ? "HIT" : "MISS", fname);
+    log_message(logbuf);
+}
+
+void do_exec(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    if (!fname) { send_line(ci->socket_fd, KW_RES_ERROR " Usage: REQ_EXEC <user> <file>\n"); return; }
+
+    // Check access and locate SS
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname);
+    StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
+    pthread_mutex_unlock(&file_map_mutex);
+    if (!ss) { send_line(ci->socket_fd, KW_RES_ERROR " File not found\n"); return; }
+
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname);
+    int ok = (mi >= 0) ? user_has_read(&file_meta_map[mi], ci->username) : 0;
+    pthread_mutex_unlock(&file_meta_mutex);
+    if (!ok) { send_line(ci->socket_fd, KW_RES_ERROR " Access denied\n"); return; }
+
+    // Borrow SS socket and fetch content
+    pthread_mutex_lock(&ss->socket_lock);
+    char req[BUF_CMD];
+    snprintf(req, sizeof(req), KW_REQ_READ_NS_INTERNAL " %s\n", fname);
+    if (send_line(ss->socket_fd, req) < 0) {
+        pthread_mutex_unlock(&ss->socket_lock);
+        send_line(ci->socket_fd, KW_RES_ERROR " Failed to contact Storage Server\n");
+        return;
+    }
+
+    // Receive until RES_DATA_END
+    char data[BUF_DATA*4];
+    size_t used = 0;
+    while (1) {
+        char buf[BUF_DATA+1];
+        ssize_t n = recv(ss->socket_fd, buf, BUF_DATA, 0);
+        if (n <= 0) {
+            pthread_mutex_unlock(&ss->socket_lock);
+            send_line(ci->socket_fd, KW_RES_ERROR " Storage Server disconnected\n");
+            return;
+        }
+        buf[n] = '\0';
+        char* end = strstr(buf, KW_RES_DATA_END);
+        if (end) {
+            *end = '\0';
+            size_t len = strlen(buf);
+            if (used + len < sizeof(data)) {
+                memcpy(data + used, buf, len);
+                used += len;
+            }
+            break;
+        } else {
+            if (used + (size_t)n < sizeof(data)) {
+                memcpy(data + used, buf, (size_t)n);
+                used += (size_t)n;
+            }
+        }
+    }
+    pthread_mutex_unlock(&ss->socket_lock);
+
+    // Write to temp file
+    char tmp[128];
+    snprintf(tmp, sizeof(tmp), "/tmp/exec_%s.sh", ci->username);
+    FILE* fp = fopen(tmp, "w");
+    if (!fp) { send_line(ci->socket_fd, KW_RES_ERROR " Failed to create temp file\n"); return; }
+    fwrite(data, 1, used, fp);
+    fclose(fp);
+
+    // Execute and stream back
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "sh %s", tmp);
+    FILE* pipe = popen(cmd, "r");
+    if (!pipe) {
+        remove(tmp);
+        send_line(ci->socket_fd, KW_RES_ERROR " Execution failed\n");
+        return;
+    }
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+    char line[512];
+    while (fgets(line, sizeof(line), pipe)) {
+        send_line(ci->socket_fd, line);
+    }
+    pclose(pipe);
+    send_line(ci->socket_fd, KW_RES_DATA_END "\n");
+    remove(tmp);
+
+    log_message("EXEC completed");
+}

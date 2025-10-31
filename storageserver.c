@@ -1,0 +1,839 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <pthread.h>
+#include <time.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include "common.h"
+
+#define BUF_CMD 1024
+#define BUF_DATA 4096
+
+/* Protocol keywords */
+#define KW_RES_OK "RES_OK"
+#define KW_RES_ERROR "RES_ERROR"
+#define KW_RES_DATA_START "RES_DATA_START"
+#define KW_RES_DATA_END "RES_DATA_END"
+#define KW_DATA_STREAM_WORD "DATA_STREAM_WORD"
+#define KW_DATA_STREAM_END "DATA_STREAM_END"
+
+#define KW_REGISTER_SS "REGISTER_SS"
+#define KW_REGISTER_SS_FILE "REGISTER_SS_FILE"
+#define KW_REGISTER_SS_DONE "REGISTER_SS_DONE"
+#define KW_ACK_REGISTER "ACK_REGISTER"
+#define KW_ACK_CREATE "ACK_CREATE"
+#define KW_ACK_DELETE "ACK_DELETE"
+#define KW_CMD_CREATE "CMD_CREATE"
+#define KW_CMD_DELETE "CMD_DELETE"
+// Metadata sync commands from Name Server
+#define KW_CMD_META_ADD "CMD_META_ADD"
+#define KW_CMD_META_REM "CMD_META_REM"
+
+/* Globals */
+typedef struct {
+    char filename[100];
+    int sentence_num;
+} SentenceLock;
+
+static SentenceLock g_active_locks[100];
+static int g_active_lock_count = 0;
+static pthread_mutex_t g_lock_list_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static char g_data_dir[256];
+static int g_ns_socket_fd = -1;
+static int g_client_listen_port = 0;
+
+/* Forward decls */
+void log_message(char* message);
+void build_path(char* buffer, size_t buf_size, const char* dir, const char* file);
+int copy_file(const char* src_path, const char* dest_path);
+int connect_and_register_to_ns(const char* ns_ip, int ns_port);
+void* ns_listener_thread(void* arg);
+void* handle_client_request(void* arg);
+
+/* File operations */
+void do_create(const char* filename, const char* owner);
+void do_delete(const char* filename);
+void do_read(int client_socket_fd, const char* filename);
+void do_read_for_ns(const char* filename);
+void do_stream(int client_socket_fd, const char* filename);
+void do_undo(int client_socket_fd, const char* filename);
+
+/* Write flow */
+int do_write_lock(int client_socket_fd, const char* filename, int sentence_num);
+void write_session_loop(int client_socket_fd, const char* filename, int sentence_num);
+int do_write_update(const char* filename, int sentence_num, int word_index, const char* content);
+void do_write_release(const char* filename, int sentence_num);
+
+/* Utils */
+// Forward declarations for helpers used before their definitions
+static char* read_whole_file_preferring_tmp(const char* filename, size_t* out_len);
+static char** split_sentences(const char* text, int* count);
+static void free_str_array(char** arr, int count);
+static int send_all(int fd, const char* buf, size_t len) {
+    size_t total = 0;
+    while (total < len) {
+        ssize_t n = send(fd, buf + total, len - total, 0);
+        if (n <= 0) return -1;
+        total += (size_t)n;
+    }
+    return 0;
+}
+
+static int send_line(int fd, const char* s) {
+    return send_all(fd, s, strlen(s));
+}
+
+void log_message(char* message) {
+    time_t now = time(NULL);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    char ts[32];
+    strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+    printf("[%s] %s\n", ts, message);
+    fflush(stdout);
+}
+
+void build_path(char* buffer, size_t buf_size, const char* dir, const char* file) {
+    if (!dir || !file) { if (buffer && buf_size) buffer[0] = '\0'; return; }
+    size_t ld = strlen(dir);
+    if (ld > 0 && (dir[ld-1] == '/' || dir[ld-1] == '\\')) {
+        snprintf(buffer, buf_size, "%s%s", dir, file);
+    } else {
+        snprintf(buffer, buf_size, "%s/%s", dir, file);
+    }
+}
+
+int copy_file(const char* src_path, const char* dest_path) {
+    FILE* in = fopen(src_path, "rb");
+    if (!in) return -1;
+    FILE* out = fopen(dest_path, "wb");
+    if (!out) { fclose(in); return -1; }
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); return -1; }
+    }
+    fclose(in);
+    fclose(out);
+    return 0;
+}
+
+static int ensure_dirs(void) {
+    char files_dir[512], meta_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
+    mkdir(g_data_dir, 0755);
+    mkdir(files_dir, 0755);
+    mkdir(meta_dir, 0755);
+    return 0;
+}
+
+/* ---------- Metadata (.meta) helpers ---------- */
+static void build_meta_path(char* meta_path, size_t meta_path_size, const char* filename) {
+    char meta_dir[512];
+    build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
+    build_path(meta_path, meta_path_size, meta_dir, filename);
+    strncat(meta_path, ".meta", meta_path_size - strlen(meta_path) - 1);
+}
+
+static int meta_load(const char* filename, char* owner_out, size_t owner_out_sz,
+                     char read_users[][50], int* read_count,
+                     char write_users[][50], int* write_count) {
+    if (owner_out && owner_out_sz) owner_out[0] = '\0';
+    if (read_count) *read_count = 0; if (write_count) *write_count = 0;
+
+    char meta_path[1024];
+    build_meta_path(meta_path, sizeof(meta_path), filename);
+    FILE* m = fopen(meta_path, "r");
+    if (!m) return -1; // meta may not exist yet
+    char line[256];
+    while (fgets(line, sizeof(line), m)) {
+        if (strncmp(line, "owner=", 6) == 0) {
+            char* v = line + 6; size_t n = strcspn(v, "\r\n"); v[n] = '\0';
+            if (owner_out) strncpy(owner_out, v, owner_out_sz - 1), owner_out[owner_out_sz - 1] = '\0';
+        } else if (strncmp(line, "read=", 5) == 0) {
+            char* v = line + 5; size_t n = strcspn(v, "\r\n"); v[n] = '\0';
+            if (read_users && read_count && *read_count < 10) {
+                strncpy(read_users[*read_count], v, 49);
+                read_users[*read_count][49] = '\0';
+                (*read_count)++;
+            }
+        } else if (strncmp(line, "write=", 6) == 0) {
+            char* v = line + 6; size_t n = strcspn(v, "\r\n"); v[n] = '\0';
+            if (write_users && write_count && *write_count < 10) {
+                strncpy(write_users[*write_count], v, 49);
+                write_users[*write_count][49] = '\0';
+                (*write_count)++;
+            }
+        }
+    }
+    fclose(m);
+    return 0;
+}
+
+static int meta_write(const char* filename, const char* owner,
+                      char read_users[][50], int read_count,
+                      char write_users[][50], int write_count) {
+    char meta_path[1024];
+    build_meta_path(meta_path, sizeof(meta_path), filename);
+    FILE* m = fopen(meta_path, "w");
+    if (!m) return -1;
+    if (owner && *owner) fprintf(m, "owner=%s\n", owner);
+    else fprintf(m, "owner=\n");
+    for (int i = 0; i < read_count; ++i) fprintf(m, "read=%s\n", read_users[i]);
+    for (int i = 0; i < write_count; ++i) fprintf(m, "write=%s\n", write_users[i]);
+    fclose(m);
+    return 0;
+}
+
+static int meta_add_user(const char* filename, char type, const char* user) {
+    char owner[64] = {0};
+    char rusers[10][50]; int rcount = 0;
+    char wusrs[10][50]; int wcount = 0;
+    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount);
+    if (type == 'R') {
+        if (rcount >= 10) return -1;
+        // prevent dup
+        for (int i = 0; i < rcount; ++i) if (strcmp(rusers[i], user) == 0) return 0;
+        strncpy(rusers[rcount], user, 49); rusers[rcount][49] = '\0';
+        rcount++;
+    } else if (type == 'W') {
+        if (wcount >= 10) return -1;
+        for (int i = 0; i < wcount; ++i) if (strcmp(wusrs[i], user) == 0) return 0;
+        strncpy(wusrs[wcount], user, 49); wusrs[wcount][49] = '\0';
+        wcount++;
+    } else {
+        return -1;
+    }
+    return meta_write(filename, owner, rusers, rcount, wusrs, wcount);
+}
+
+static int meta_remove_user(const char* filename, char type, const char* user) {
+    char owner[64] = {0};
+    char rusers[10][50]; int rcount = 0;
+    char wusrs[10][50]; int wcount = 0;
+    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount);
+    if (type == 'R') {
+        int j = 0; for (int i = 0; i < rcount; ++i) if (strcmp(rusers[i], user) != 0) { if (j != i) strcpy(rusers[j], rusers[i]); j++; }
+        rcount = j;
+    } else if (type == 'W') {
+        int j = 0; for (int i = 0; i < wcount; ++i) if (strcmp(wusrs[i], user) != 0) { if (j != i) strcpy(wusrs[j], wusrs[i]); j++; }
+        wcount = j;
+    } else {
+        return -1;
+    }
+    return meta_write(filename, owner, rusers, rcount, wusrs, wcount);
+}
+
+int connect_and_register_to_ns(const char* ns_ip, int ns_port) {
+    int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+    if (sockfd < 0) { perror("socket"); return -1; }
+    struct sockaddr_in addr; memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)ns_port);
+    addr.sin_addr.s_addr = inet_addr(ns_ip);
+    if (connect(sockfd, (struct sockaddr*)&addr, sizeof(addr)) < 0) { perror("connect"); close(sockfd); return -1; }
+
+    g_ns_socket_fd = sockfd;
+
+    char reg[BUF_CMD];
+    snprintf(reg, sizeof(reg), KW_REGISTER_SS " 127.0.0.1 %d\n", g_client_listen_port);
+    if (send_line(sockfd, reg) < 0) { fprintf(stderr, "Failed to send REGISTER_SS\n"); return -1; }
+
+    char ack[BUF_CMD+1];
+    ssize_t n = recv(sockfd, ack, BUF_CMD, 0);
+    if (n <= 0) { fprintf(stderr, "No ACK_REGISTER\n"); return -1; }
+    ack[n] = '\0';
+    if (strncmp(ack, KW_ACK_REGISTER, strlen(KW_ACK_REGISTER)) != 0) {
+        fprintf(stderr, "Bad ACK: %s\n", ack);
+        return -1;
+    }
+
+    // Scan files dir and register existing files (with metadata)
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    DIR* d = opendir(files_dir);
+    if (d) {
+        struct dirent* de;
+        while ((de = readdir(d)) != NULL) {
+            if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+            char owner[64] = {0};
+            char rusers[10][50]; int rcount = 0;
+            char wusrs[10][50]; int wcount = 0;
+            meta_load(de->d_name, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount);
+            char msg[BUF_CMD];
+            // REGISTER_SS_FILE <file> OWNER <owner> R <n> <r1..> W <m> <w1..>
+            int off = snprintf(msg, sizeof(msg), KW_REGISTER_SS_FILE " %s OWNER %s R %d", de->d_name, owner[0] ? owner : "", rcount);
+            for (int i = 0; i < rcount && off < (int)sizeof(msg)-2; ++i) {
+                off += snprintf(msg + off, sizeof(msg) - (size_t)off, " %s", rusers[i]);
+            }
+            off += snprintf(msg + off, sizeof(msg) - (size_t)off, " W %d", wcount);
+            for (int i = 0; i < wcount && off < (int)sizeof(msg)-2; ++i) {
+                off += snprintf(msg + off, sizeof(msg) - (size_t)off, " %s", wusrs[i]);
+            }
+            off += snprintf(msg + off, sizeof(msg) - (size_t)off, "\n");
+            send_line(sockfd, msg);
+        }
+        closedir(d);
+    }
+    send_line(sockfd, KW_REGISTER_SS_DONE "\n");
+    log_message("Storage Server registered with Name Server.");
+    return 0;
+}
+
+void* ns_listener_thread(void* arg) {
+    (void)arg;
+    pthread_detach(pthread_self());
+    char buf[BUF_CMD+1];
+    while (1) {
+        ssize_t n = recv(g_ns_socket_fd, buf, BUF_CMD, 0);
+        if (n <= 0) {
+            log_message("Name Server disconnected.");
+            close(g_ns_socket_fd);
+            g_ns_socket_fd = -1;
+            pthread_exit(NULL);
+        }
+        buf[n] = '\0';
+        char* sp = NULL;
+        char* cmd = strtok_r(buf, " \n", &sp);
+        if (!cmd) continue;
+        if (strcmp(cmd, KW_CMD_CREATE) == 0) {
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* owner = strtok_r(NULL, " \n", &sp);
+            if (fname && owner) do_create(fname, owner);
+        } else if (strcmp(cmd, KW_CMD_DELETE) == 0) {
+            char* fname = strtok_r(NULL, " \n", &sp);
+            if (fname) do_delete(fname);
+        } else if (strcmp(cmd, KW_CMD_META_ADD) == 0) {
+            // CMD_META_ADD <file> <R|W> <user>
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* typ = strtok_r(NULL, " \n", &sp);
+            char* user = strtok_r(NULL, " \n", &sp);
+            if (fname && typ && user && (typ[0] == 'R' || typ[0] == 'W')) {
+                meta_add_user(fname, typ[0], user);
+            }
+        } else if (strcmp(cmd, KW_CMD_META_REM) == 0) {
+            // CMD_META_REM <file> <R|W> <user>
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* typ = strtok_r(NULL, " \n", &sp);
+            char* user = strtok_r(NULL, " \n", &sp);
+            if (fname && typ && user && (typ[0] == 'R' || typ[0] == 'W')) {
+                meta_remove_user(fname, typ[0], user);
+            }
+        } else if (strcmp(cmd, "REQ_READ") == 0) {
+            char* internal = strtok_r(NULL, " \n", &sp);
+            if (internal && strcmp(internal, "__NS_INTERNAL__") == 0) {
+                char* fname = strtok_r(NULL, " \n", &sp);
+                if (fname) do_read_for_ns(fname);
+            }
+        }
+    }
+}
+
+void do_create(const char* filename, const char* owner) {
+    (void)owner; // owner stored in meta
+    ensure_dirs();
+    char files_dir[512], meta_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
+
+    char file_path[1024], meta_path[1024];
+    build_path(file_path, sizeof(file_path), files_dir, filename);
+    build_path(meta_path, sizeof(meta_path), meta_dir, filename);
+    strncat(meta_path, ".meta", sizeof(meta_path)-strlen(meta_path)-1);
+
+    FILE* f = fopen(file_path, "wb"); if (f) fclose(f);
+    FILE* m = fopen(meta_path, "wb");
+    if (m) {
+        fprintf(m, "owner=%s\n", owner);
+        fclose(m);
+    }
+
+    char ack[BUF_CMD];
+    snprintf(ack, sizeof(ack), KW_ACK_CREATE " %s OK\n", filename);
+    send_line(g_ns_socket_fd, ack);
+}
+
+void do_delete(const char* filename) {
+    char files_dir[512], meta_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
+
+    char file_path[1024], meta_path[1024];
+    build_path(file_path, sizeof(file_path), files_dir, filename);
+    build_path(meta_path, sizeof(meta_path), meta_dir, filename);
+    strncat(meta_path, ".meta", sizeof(meta_path)-strlen(meta_path)-1);
+
+    remove(file_path);
+    remove(meta_path);
+
+    char ack[BUF_CMD];
+    snprintf(ack, sizeof(ack), KW_ACK_DELETE " %s OK\n", filename);
+    send_line(g_ns_socket_fd, ack);
+}
+
+void do_read_common(int fd, const char* filename) {
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char file_path[1024];
+    build_path(file_path, sizeof(file_path), files_dir, filename);
+
+    FILE* f = fopen(file_path, "rb");
+    if (!f) {
+        send_line(fd, KW_RES_ERROR " File not found.\n");
+        return;
+    }
+    send_line(fd, KW_RES_DATA_START "\n");
+    char buf[BUF_DATA];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (send_all(fd, buf, n) < 0) { break; }
+    }
+    fclose(f);
+    send_line(fd, KW_RES_DATA_END "\n");
+}
+
+void do_read(int client_socket_fd, const char* filename) {
+    do_read_common(client_socket_fd, filename);
+}
+
+void do_read_for_ns(const char* filename) {
+    do_read_common(g_ns_socket_fd, filename);
+}
+
+void do_stream(int client_socket_fd, const char* filename) {
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char file_path[1024];
+    build_path(file_path, sizeof(file_path), files_dir, filename);
+
+    FILE* f = fopen(file_path, "r");
+    if (!f) { send_line(client_socket_fd, KW_RES_ERROR " File not found.\n"); return; }
+    char word[512];
+    while (fscanf(f, "%511s", word) == 1) {
+        char line[BUF_CMD + 600];
+        snprintf(line, sizeof(line), KW_DATA_STREAM_WORD " %s\n", word);
+        if (send_line(client_socket_fd, line) < 0) break;
+        usleep(100000);
+    }
+    fclose(f);
+    send_line(client_socket_fd, KW_DATA_STREAM_END "\n");
+}
+
+void do_undo(int client_socket_fd, const char* filename) {
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char file_path[1024], undo_path[1024];
+    build_path(file_path, sizeof(file_path), files_dir, filename);
+    build_path(undo_path, sizeof(undo_path), files_dir, filename);
+    strncat(undo_path, ".undo", sizeof(undo_path)-strlen(undo_path)-1);
+
+    if (rename(undo_path, file_path) == 0) {
+        send_line(client_socket_fd, KW_RES_OK " Undo Successful!\n");
+    } else {
+        send_line(client_socket_fd, KW_RES_ERROR " Nothing to undo.\n");
+    }
+}
+
+static int is_locked(const char* filename, int sentence_num) {
+    for (int i = 0; i < g_active_lock_count; ++i) {
+        if (strcmp(g_active_locks[i].filename, filename) == 0 && g_active_locks[i].sentence_num == sentence_num) return 1;
+    }
+    return 0;
+}
+
+int do_write_lock(int client_socket_fd, const char* filename, int sentence_num) {
+    // Validate sentence index: allow existing [0..scount-1] or append at scount
+    size_t len = 0; int scount = 0; 
+    char* full = read_whole_file_preferring_tmp(filename, &len);
+    char** sentences = split_sentences(full, &scount);
+    free(full);
+    free_str_array(sentences, scount);
+    if (sentence_num < 0 || sentence_num > scount) {
+        send_line(client_socket_fd, KW_RES_ERROR " Invalid sentence index.\n");
+        return -1;
+    }
+
+    pthread_mutex_lock(&g_lock_list_mutex);
+    if (is_locked(filename, sentence_num)) {
+        pthread_mutex_unlock(&g_lock_list_mutex);
+        send_line(client_socket_fd, KW_RES_ERROR " Sentence locked by other user.\n");
+        return -1;
+    }
+    if (g_active_lock_count < (int)(sizeof(g_active_locks)/sizeof(g_active_locks[0]))) {
+        strncpy(g_active_locks[g_active_lock_count].filename, filename, sizeof(g_active_locks[g_active_lock_count].filename)-1);
+        g_active_locks[g_active_lock_count].filename[sizeof(g_active_locks[g_active_lock_count].filename)-1] = '\0';
+        g_active_locks[g_active_lock_count].sentence_num = sentence_num;
+        g_active_lock_count++;
+    }
+    pthread_mutex_unlock(&g_lock_list_mutex);
+
+    // Create undo backup
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char file_path[1024], undo_path[1024];
+    build_path(file_path, sizeof(file_path), files_dir, filename);
+    build_path(undo_path, sizeof(undo_path), files_dir, filename);
+    strncat(undo_path, ".undo", sizeof(undo_path)-strlen(undo_path)-1);
+    copy_file(file_path, undo_path);
+
+    send_line(client_socket_fd, KW_RES_OK " Sentence locked.\n");
+    return 0;
+}
+
+static char* read_whole_file_preferring_tmp(const char* filename, size_t* out_len) {
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char path[1024], tmppath[1024];
+    build_path(path, sizeof(path), files_dir, filename);
+    build_path(tmppath, sizeof(tmppath), files_dir, filename);
+    strncat(tmppath, ".tmp", sizeof(tmppath)-strlen(tmppath)-1);
+
+    const char* p = tmppath;
+    FILE* f = fopen(tmppath, "rb");
+    if (!f) { p = path; f = fopen(path, "rb"); }
+    if (!f) { *out_len = 0; return strdup(""); }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 0) { fclose(f); *out_len = 0; return strdup(""); }
+    char* buf = (char*)malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); *out_len = 0; return strdup(""); }
+    size_t n = fread(buf, 1, (size_t)sz, f);
+    buf[n] = '\0';
+    fclose(f);
+    *out_len = n;
+    (void)p;
+    return buf;
+}
+
+static int write_whole_tmp(const char* filename, const char* content, size_t len) {
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char tmppath[1024];
+    build_path(tmppath, sizeof(tmppath), files_dir, filename);
+    strncat(tmppath, ".tmp", sizeof(tmppath)-strlen(tmppath)-1);
+    FILE* f = fopen(tmppath, "wb");
+    if (!f) return -1;
+    size_t w = fwrite(content, 1, len, f);
+    fclose(f);
+    return (w == len) ? 0 : -1;
+}
+
+/* split by sentence delimiters . ! ? and keep delimiters attached to sentence */
+static char** split_sentences(const char* text, int* count) {
+    size_t n = strlen(text);
+    char* copy = (char*)malloc(n + 1);
+    strcpy(copy, text);
+    char** arr = (char**)malloc(sizeof(char*) * 2048);
+    int cnt = 0;
+    char* start = copy;
+    for (size_t i = 0; i < n; ++i) {
+        if (copy[i] == '.' || copy[i] == '!' || copy[i] == '?') {
+            size_t len = (copy + i + 1) - start;
+            char* s = (char*)malloc(len + 1);
+            memcpy(s, start, len);
+            s[len] = '\0';
+            arr[cnt++] = s;
+            start = copy + i + 1;
+        }
+    }
+    if (*start) {
+        // trailing sentence without delimiter
+        arr[cnt++] = strdup(start);
+    }
+    *count = cnt;
+    free(copy);
+    return arr;
+}
+
+static void free_str_array(char** arr, int count) {
+    for (int i = 0; i < count; ++i) free(arr[i]);
+    free(arr);
+}
+
+static char* join_sentences(char** arr, int count, size_t* out_len) {
+    size_t total = 0;
+    for (int i = 0; i < count; ++i) total += strlen(arr[i]);
+    // Insert a newline between sentences for readability/streaming
+    if (count > 1) total += (size_t)(count - 1);
+    char* out = (char*)malloc(total + 1);
+    size_t pos = 0;
+    for (int i = 0; i < count; ++i) {
+        size_t l = strlen(arr[i]);
+        memcpy(out + pos, arr[i], l);
+        pos += l;
+        if (i + 1 < count) out[pos++] = '\n';
+    }
+    out[pos] = '\0';
+    if (out_len) *out_len = pos;
+    return out;
+}
+
+static char** split_words(const char* sentence, int* count) {
+    // Split by spaces. Multiple spaces treated as separators; preserve no spaces.
+    char* copy = strdup(sentence);
+    char* p = copy;
+    char** arr = (char**)malloc(sizeof(char*) * 4096);
+    int cnt = 0;
+    char* tok;
+    while ((tok = strsep(&p, " \t\r\n")) != NULL) {
+        if (*tok == '\0') continue;
+        arr[cnt++] = strdup(tok);
+    }
+    free(copy);
+    *count = cnt;
+    return arr;
+}
+
+static char* join_words(char** words, int count) {
+    size_t total = (count > 0 ? (size_t)(count - 1) : 0);
+    for (int i = 0; i < count; ++i) total += strlen(words[i]);
+    char* out = (char*)malloc(total + 1);
+    size_t pos = 0;
+    for (int i = 0; i < count; ++i) {
+        size_t l = strlen(words[i]);
+        memcpy(out + pos, words[i], l);
+        pos += l;
+        if (i + 1 < count) out[pos++] = ' ';
+    }
+    out[pos] = '\0';
+    return out;
+}
+
+int do_write_update(const char* filename, int sentence_num, int word_index, const char* content) {
+    size_t len;
+    char* full = read_whole_file_preferring_tmp(filename, &len);
+    int scount = 0;
+    char** sentences = split_sentences(full, &scount);
+    free(full);
+
+    if (sentence_num < 0 || sentence_num > scount) {
+        // allow sentence_num == scount (append), else invalid
+        free_str_array(sentences, scount);
+        return -1;
+    }
+
+    // Prepare the base sentence to modify (empty if appending beyond current last)
+    const char* base_sentence = "";
+    if (sentence_num < scount) {
+        base_sentence = sentences[sentence_num];
+    }
+
+    // Work on target sentence's words
+    int wcount = 0;
+    char** words = split_words(base_sentence, &wcount);
+
+    // Accept both 0-based and 1-based index (treat wcount+1 as append)
+    if (word_index == wcount + 1) {
+        word_index = wcount;
+    }
+    if (word_index < 0 || word_index > wcount) {
+        for (int i = 0; i < wcount; ++i) free(words[i]);
+        free(words);
+        free_str_array(sentences, scount);
+        return -1;
+    }
+
+    // Insert content tokens at word_index
+    int ccount = 0; 
+    char** cwords = split_words(content, &ccount);
+    char** new_words = (char**)malloc(sizeof(char*) * (wcount + ccount + 1));
+    int pos = 0;
+    for (int i = 0; i < word_index; ++i) new_words[pos++] = strdup(words[i]);
+    for (int i = 0; i < ccount; ++i) new_words[pos++] = strdup(cwords[i]);
+    for (int i = word_index; i < wcount; ++i) new_words[pos++] = strdup(words[i]);
+    int new_wcount = pos;
+
+    for (int i = 0; i < wcount; ++i) free(words[i]); 
+    free(words);
+    for (int i = 0; i < ccount; ++i) free(cwords[i]); 
+    free(cwords);
+
+    char* new_sentence = join_words(new_words, new_wcount);
+    for (int i = 0; i < new_wcount; ++i) free(new_words[i]); 
+    free(new_words);
+
+    // Split the new sentence by delimiters to allow new sentence creation
+    int ns_count = 0; 
+    char** new_sentences = split_sentences(new_sentence, &ns_count);
+    free(new_sentence);
+
+    // Merge into overall sentences
+    int total_new = (sentence_num < scount ? scount - 1 : scount) + ns_count;
+    char** merged = (char**)malloc(sizeof(char*) * (total_new + 1));
+    int m = 0;
+    for (int i = 0; i < sentence_num && i < scount; ++i) merged[m++] = strdup(sentences[i]);
+    for (int i = 0; i < ns_count; ++i) merged[m++] = strdup(new_sentences[i]);
+    if (sentence_num < scount) {
+        for (int i = sentence_num + 1; i < scount; ++i) merged[m++] = strdup(sentences[i]);
+    }
+
+    free_str_array(sentences, scount);
+    free_str_array(new_sentences, ns_count);
+
+    size_t out_len;
+    char* rebuilt = join_sentences(merged, m, &out_len);
+    for (int i = 0; i < m; ++i) free(merged[i]);
+    free(merged);
+
+    int rc = write_whole_tmp(filename, rebuilt, out_len);
+    free(rebuilt);
+    return rc;
+}
+
+void do_write_release(const char* filename, int sentence_num) {
+    (void)sentence_num;
+    char files_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char file_path[1024], tmppath[1024];
+    build_path(file_path, sizeof(file_path), files_dir, filename);
+    build_path(tmppath, sizeof(tmppath), files_dir, filename);
+    strncat(tmppath, ".tmp", sizeof(tmppath)-strlen(tmppath)-1);
+    rename(tmppath, file_path);
+
+    pthread_mutex_lock(&g_lock_list_mutex);
+    for (int i = 0; i < g_active_lock_count; ++i) {
+        if (strcmp(g_active_locks[i].filename, filename) == 0) {
+            // remove this lock entry (for this filename and sentence)
+            if (g_active_locks[i].sentence_num == sentence_num) {
+                for (int j = i; j < g_active_lock_count - 1; ++j) g_active_locks[j] = g_active_locks[j+1];
+                g_active_lock_count--;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_lock_list_mutex);
+}
+
+void write_session_loop(int client_socket_fd, const char* filename, int sentence_num) {
+    char buf[BUF_CMD + BUF_DATA];
+    while (1) {
+        ssize_t n = recv(client_socket_fd, buf, sizeof(buf)-1, 0);
+        if (n <= 0) {
+            // client disconnected; release lock
+            do_write_release(filename, sentence_num);
+            break;
+        }
+        buf[n] = '\0';
+        char* sp = NULL;
+        char* cmd = strtok_r(buf, " \n", &sp);
+        if (!cmd) continue;
+        if (strcmp(cmd, "DATA_WRITE_UPDATE") == 0) {
+            char* idxs = strtok_r(NULL, " \n", &sp);
+            char* content = sp; // rest of buffer after first two tokens
+            if (!idxs || !content) {
+                send_line(client_socket_fd, KW_RES_ERROR " Invalid format.\n");
+                continue;
+            }
+            // Trim leading spaces from content
+            while (*content == ' ') content++;
+            int widx = atoi(idxs);
+            if (do_write_update(filename, sentence_num, widx, content) == 0) {
+                send_line(client_socket_fd, KW_RES_OK " Update applied.\n");
+            } else {
+                send_line(client_socket_fd, KW_RES_ERROR " Invalid indices or write error.\n");
+            }
+        } else if (strcmp(cmd, "CMD_WRITE_RELEASE") == 0) {
+            do_write_release(filename, sentence_num);
+            send_line(client_socket_fd, KW_RES_OK " Write Successful!\n");
+            break;
+        } else {
+            // ignore unknowns
+        }
+    }
+}
+
+void* handle_client_request(void* arg) {
+    int client_fd = (int)(intptr_t)arg;
+    char buf[BUF_CMD+1];
+    ssize_t n = recv(client_fd, buf, BUF_CMD, 0);
+    if (n <= 0) { close(client_fd); pthread_exit(NULL); }
+    buf[n] = '\0';
+
+    char* sp = NULL;
+    char* cmd = strtok_r(buf, " \n", &sp);
+    if (!cmd) { close(client_fd); pthread_exit(NULL); }
+
+    if (strcmp(cmd, "REQ_READ") == 0) {
+        char* user = strtok_r(NULL, " \n", &sp);
+        char* fname = strtok_r(NULL, " \n", &sp);
+        (void)user;
+        do_read(client_fd, fname);
+    } else if (strcmp(cmd, "REQ_STREAM") == 0) {
+        char* user = strtok_r(NULL, " \n", &sp);
+        char* fname = strtok_r(NULL, " \n", &sp);
+        (void)user;
+        do_stream(client_fd, fname);
+    } else if (strcmp(cmd, "REQ_UNDO") == 0) {
+        char* user = strtok_r(NULL, " \n", &sp);
+        char* fname = strtok_r(NULL, " \n", &sp);
+        (void)user;
+        do_undo(client_fd, fname);
+    } else if (strcmp(cmd, "REQ_WRITE_LOCK") == 0) {
+        char* user = strtok_r(NULL, " \n", &sp);
+        char* fname = strtok_r(NULL, " \n", &sp);
+        char* sidx = strtok_r(NULL, " \n", &sp);
+        (void)user;
+        int sentence_num = sidx ? atoi(sidx) : -1;
+        if (fname && sentence_num >= 0 && do_write_lock(client_fd, fname, sentence_num) == 0) {
+            // Enter session loop
+            write_session_loop(client_fd, fname, sentence_num);
+        }
+    } else {
+        send_line(client_fd, KW_RES_ERROR " Unknown command.\n");
+    }
+
+    close(client_fd);
+    pthread_exit(NULL);
+}
+
+int main(int argc, char *argv[]) {
+    if (argc != 5) {
+        fprintf(stderr, "Usage: ./storageserver <ns_ip> <ns_port> <client_listen_port> <data_dir>\n");
+        return EXIT_FAILURE;
+    }
+    const char* ns_ip = argv[1];
+    int ns_port = atoi(argv[2]);
+    g_client_listen_port = atoi(argv[3]);
+    strncpy(g_data_dir, argv[4], sizeof(g_data_dir)-1);
+    g_data_dir[sizeof(g_data_dir)-1] = '\0';
+
+    pthread_mutex_init(&g_lock_list_mutex, NULL);
+    ensure_dirs();
+
+    if (connect_and_register_to_ns(ns_ip, ns_port) != 0) {
+        fprintf(stderr, "Failed to register with Name Server.\n");
+        return EXIT_FAILURE;
+    }
+
+    pthread_t ns_tid;
+    pthread_create(&ns_tid, NULL, ns_listener_thread, NULL);
+
+    // Client-facing server
+    int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd < 0) { perror("socket"); return EXIT_FAILURE; }
+    int opt = 1; setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr; memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons((uint16_t)g_client_listen_port);
+    if (bind(listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) { perror("bind"); close(listen_fd); return EXIT_FAILURE; }
+    if (listen(listen_fd, 128) < 0) { perror("listen"); close(listen_fd); return EXIT_FAILURE; }
+
+    char logbuf[128]; snprintf(logbuf, sizeof(logbuf), "Storage Server listening on %d", g_client_listen_port); log_message(logbuf);
+
+    while (1) {
+        int cfd = accept(listen_fd, NULL, NULL);
+        if (cfd < 0) { perror("accept"); continue; }
+        pthread_t tid; pthread_create(&tid, NULL, handle_client_request, (void*)(intptr_t)cfd); pthread_detach(tid);
+    }
+
+    close(listen_fd);
+    return EXIT_SUCCESS;
+}
