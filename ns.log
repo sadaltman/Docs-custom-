@@ -1,0 +1,137 @@
+[2025-11-02 00:22:51] Name Server listening...
+[2025-11-02 00:22:53] SS connected: 127.0.0.1:6001 fd=4
+[2025-11-02 00:22:53] SS registration complete.
+[2025-11-02 00:22:53] SS registration thread exiting (handover to request handlers).
+
+[2025-11-02 00:23:01] Client connected: sahaj fd=5
+[2025-11-02 00:23:04] Received from sahaj: REQ_CREATE sahaj a.txt
+
+[2025-11-02 00:23:04] NS->SS CMD_CREATE a.txt owner=sahaj
+[2025-11-02 00:23:04] NS<-SS ACK_CREATE raw: ACK_CREATE a.txt OK
+
+[2025-11-02 00:23:08] Received from sahaj: REQ_LOCATION sahaj a.txt WRITE
+
+[2025-11-02 00:23:08] LOCATION MISS: a.txt
+
+[2025-11-02 00:23:18] Received from sahaj: REQ_LOCATION sahaj a.txt READ
+
+[2025-11-02 00:23:18] LOCATION HIT: a.txt
+
+[2025-11-02 00:23:36] Received from sahaj: REQ_LIST_USERS sahaj
+
+[2025-11-02 00:23:38] Received from sahaj: REQ_VIEW sahaj NULL
+
+[2025-11-02 00:23:40] Received from sahaj: REQ_VIEW sahaj -l
+
+[2025-11-02 00:23:40] NS->SS REQ_STATS a.txt
+[2025-11-02 00:23:40] NS<-SS REQ_STATS a.txt done
+[2025-11-02 00:23:43] Received from sahaj: REQ_VIEW sahaj -al
+
+[2025-11-02 00:23:43] NS->SS REQ_STATS a.txt
+[2025-11-02 00:23:43] NS<-SS REQ_STATS a.txt done
+[2025-11-02 00:23:45] Client disconnected: sahaj fd=5
+[2025-11-02 00:23:48] Client connected: jacob fd=6
+[2025-11-02 00:23:50] Received from jacob: REQ_LIST_USERS jacob
+
+[2025-11-02 00:23:53] Received from jacob: REQ_VIEW jacob NULL
+
+[2025-11-02 00:23:56] Received from jacob: REQ_VIEW jacob -al
+
+[2025-11-02 00:23:56] NS->SS REQ_STATS a.txt
+[2025-11-02 00:23:56] NS<-SS REQ_STATS a.txt done
+[2025-11-02 00:24:03] Client disconnected: jacob fd=6
+[2025-11-02 00:24:08] Client connected: sahaj fd=5
+[2025-11-02 00:24:10] Received from sahaj: REQ_LIST_USERS sahaj
+
+[2025-11-02 00:24:16] Received from sahaj: REQ_VIEW sahaj -al
+
+[2025-11-02 00:24:16] NS->SS REQ_STATS a.txt
+[2025-11-02 00:24:16] NS<-SS REQ_STATS a.txt done
+[2025-11-02 00:24:20] Received from sahaj: REQ_INFO sahaj a.txt
+
+[2025-11-02 00:24:20] NS->SS REQ_STATS a.txt
+[2025-11-02 00:24:20] NS<-SS REQ_STATS a.txt done
+[2025-11-02 00:24:41] Received from sahaj: REQ_ADDACCESS sahaj a.txt jacob -W
+
+[2025-11-02 00:24:43] Client disconnected: sahaj fd=5
+[2025-11-02 00:24:46] Client connected: jacob fd=6
+[2025-11-02 00:24:52] Received from jacob: REQ_VIEW jacob NULL
+
+[2025-11-02 00:24:57] Received from jacob: REQ_INFO jacob a.txt
+
+[2025-11-02 00:24:57] NS->SS REQ_STATS a.txt
+[2025-11-02 00:24:57] NS<-SS REQ_STATS a.txt done
+[2025-11-02 00:25:31] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:25:31] LOCATION HIT: a.txt
+
+[2025-11-02 00:25:38] Received from jacob: REQ_LOCATION jacob a.txt READ
+
+[2025-11-02 00:25:38] LOCATION HIT: a.txt
+
+[2025-11-02 00:25:46] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:25:46] LOCATION HIT: a.txt
+
+[2025-11-02 00:25:58] Received from jacob: REQ_LOCATION jacob a.txt READ
+
+[2025-11-02 00:25:58] LOCATION HIT: a.txt
+
+[2025-11-02 00:26:06] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:26:06] LOCATION HIT: a.txt
+
+[2025-11-02 00:27:46] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:27:46] LOCATION HIT: a.txt
+
+[2025-11-02 00:28:10] Client disconnected: jacob fd=6
+[2025-11-02 00:30:00] Client connected: jacob fd=5
+[2025-11-02 00:30:03] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:30:03] LOCATION HIT: a.txt
+
+[2025-11-02 00:30:19] Received from jacob: REQ_LOCATION jacob a.txt STREAM
+
+[2025-11-02 00:30:19] LOCATION HIT: a.txt
+
+[2025-11-02 00:30:26] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:30:26] LOCATION HIT: a.txt
+
+[2025-11-02 00:30:41] Received from jacob: REQ_LOCATION jacob a.txt READ
+
+[2025-11-02 00:30:41] LOCATION HIT: a.txt
+
+[2025-11-02 00:31:04] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:31:04] LOCATION HIT: a.txt
+
+[2025-11-02 00:32:50] Received from jacob: REQ_LOCATION jacob a.txt READ
+
+[2025-11-02 00:32:50] LOCATION HIT: a.txt
+
+[2025-11-02 00:33:00] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:33:00] LOCATION HIT: a.txt
+
+[2025-11-02 00:33:12] Received from jacob: REQ_LOCATION jacob a.txt READ
+
+[2025-11-02 00:33:12] LOCATION HIT: a.txt
+
+[2025-11-02 00:33:21] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:33:21] LOCATION HIT: a.txt
+
+[2025-11-02 00:33:44] Received from jacob: REQ_LOCATION jacob a.txt READ
+
+[2025-11-02 00:33:44] LOCATION HIT: a.txt
+
+[2025-11-02 00:33:59] Received from jacob: REQ_LOCATION jacob a.txt WRITE
+
+[2025-11-02 00:33:59] LOCATION HIT: a.txt
+
+[2025-11-02 00:34:19] Received from jacob: REQ_LOCATION jacob a.txt READ
+
+[2025-11-02 00:34:19] LOCATION HIT: a.txt
+

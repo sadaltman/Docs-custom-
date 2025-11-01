@@ -83,8 +83,20 @@ static void print_until_end_marker_initial(int sockfd) {
 
         if (first_chunk) {
             if (starts_with(buf, KW_RES_ERROR)) {
-                // Print error as-is and stop
-                fputs(buf, stdout);
+                // Ensure we read the full error line even if TCP splits it
+                char acc[BUF_RESP * 8 + 1]; size_t used = 0;
+                size_t len = strlen(buf);
+                if (len > sizeof(acc) - 1) len = sizeof(acc) - 1;
+                memcpy(acc, buf, len); used = len; acc[used] = '\0';
+                // If we didn't receive a full line yet, keep reading until a newline
+                while (strchr(acc, '\n') == NULL && used < sizeof(acc) - 1) {
+                    ssize_t m = recv(sockfd, buf, BUF_DATA, 0);
+                    if (m <= 0) break;
+                    size_t copy = (size_t)m;
+                    if (copy > sizeof(acc) - 1 - used) copy = sizeof(acc) - 1 - used;
+                    memcpy(acc + used, buf, copy); used += copy; acc[used] = '\0';
+                }
+                fputs(acc, stdout);
                 break;
             }
             // Skip RES_DATA_START if present
@@ -391,6 +403,12 @@ void handle_write(int ns_socket_fd, char* username, char** args) {
         fprintf(stderr, "Usage: WRITE <filename> <sentence_number>\n");
         return;
     }
+    // Validate that sentence_number is a non-negative integer
+    const char* sidx = args[1];
+    if (*sidx == '\0') { fprintf(stderr, "Usage: WRITE <filename> <sentence_number>\n"); return; }
+    for (const char* p = sidx; *p; ++p) {
+        if (*p < '0' || *p > '9') { fprintf(stderr, "ERROR: sentence_number must be a non-negative integer.\n"); return; }
+    }
     char ip[128]; int port = 0;
     if (get_ss_location(ns_socket_fd, username, args[0], "WRITE", ip, &port) < 0) return;
     int ssfd = connect_to_server(ip, port);
@@ -444,6 +462,14 @@ void handle_write(int ns_socket_fd, char* username, char** args) {
         }
         *content = '\0';
         content++;
+        // Validate word_index is a non-negative integer
+        int valid = 1; if (*inner_line == '\0') valid = 0; else {
+            for (char* p = inner_line; *p; ++p) { if (*p < '0' || *p > '9') { valid = 0; break; } }
+        }
+        if (!valid) {
+            fprintf(stderr, "ERROR: word_index must be a non-negative integer.\n");
+            continue;
+        }
         int word_index = atoi(inner_line);
         char update[BUF_CMD + 32];
         snprintf(update, sizeof(update), "DATA_WRITE_UPDATE %d %s", word_index, content);
