@@ -165,12 +165,19 @@ static int fetch_stats_from_ss(StorageServerInfo* ss, const char* fname, FileSta
     }
     if (send_line(ss->socket_fd, req) != 0) return -1;
 
-    // accumulate
+    // Set a short recv timeout to avoid hangs
+    struct timeval oldtv, tv; socklen_t tvlen = sizeof(oldtv);
+    int had_old = (getsockopt(ss->socket_fd, SOL_SOCKET, SO_RCVTIMEO, &oldtv, &tvlen) == 0);
+    tv.tv_sec = 0; tv.tv_usec = 300000; // 300ms to keep VIEW responsive
+    setsockopt(ss->socket_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    // accumulate until we see RES_DATA_END or timeout
     char acc[BUF_DATA * 2 + 1]; size_t used = 0; acc[0] = '\0';
+    int iterations = 0;
     while (1) {
         char buf[BUF_DATA+1];
         ssize_t n = recv(ss->socket_fd, buf, BUF_DATA, 0);
-        if (n <= 0) return -1;
+        if (n <= 0) break; // timeout or error -> best-effort parse
         buf[n] = '\0';
         size_t space = sizeof(acc) - 1 - used;
         size_t tocopy = (size_t)n < space ? (size_t)n : space;
@@ -178,7 +185,11 @@ static int fetch_stats_from_ss(StorageServerInfo* ss, const char* fname, FileSta
         used += tocopy; acc[used] = '\0';
         if (strstr(acc, KW_RES_DATA_END)) break;
         if (space == 0) break; // prevent overflow; best-effort parse
+        if (++iterations > 16) break; // safety cap
     }
+
+    // restore old timeout
+    if (had_old) setsockopt(ss->socket_fd, SOL_SOCKET, SO_RCVTIMEO, &oldtv, sizeof(oldtv));
 
     // parse only the block between RES_DATA_START and RES_DATA_END
     char* start = strstr(acc, KW_RES_DATA_START);
@@ -407,84 +418,99 @@ void* handle_storage_server(void* arg) {
     snprintf(logbuf, sizeof(logbuf), "SS connected: %s:%d fd=%d", ss->ip, ss->client_port, ss->socket_fd);
     log_message(logbuf);
 
-    // Receive file registrations
-    while (1) {
-        char buf[BUF_CMD+1];
-        ssize_t n = recv(ss->socket_fd, buf, BUF_CMD, 0);
+    // Receive file registrations using a line-buffered reader to avoid
+    // losing messages when multiple lines arrive in a single recv()
+    char acc[BUF_CMD * 8]; size_t used = 0; int done = 0;
+    while (!done) {
+        if (used >= sizeof(acc)) used = 0; // reset on overflow risk
+        ssize_t n = recv(ss->socket_fd, acc + used, sizeof(acc) - used - 1, 0);
         if (n <= 0) {
             log_message("SS disconnected during registration.");
             cleanup_ss(ss);
             pthread_exit(NULL);
         }
-        buf[n] = '\0';
-        if (strncmp(buf, KW_REGISTER_SS_FILE " ", strlen(KW_REGISTER_SS_FILE) + 1) == 0) {
-            char* sp = NULL;
-            strtok_r(buf, " \n", &sp); // REGISTER_SS_FILE
-            char* fname = strtok_r(NULL, " \n", &sp);
-            // Optional extended metadata: OWNER <owner> R <rcount> <r...> W <wcount> <w...>
-            char owner[50] = {0};
-            int rcount = 0, wcount = 0;
-            char rusers[10][50];
-            char wusrs[10][50];
-            for (int i = 0; i < 10; ++i) { rusers[i][0] = '\0'; wusrs[i][0] = '\0'; }
-            char* tok = strtok_r(NULL, " \n", &sp);
-            if (tok && strcmp(tok, "OWNER") == 0) {
-                char* own = strtok_r(NULL, " \n", &sp);
-                if (own) { strncpy(owner, own, sizeof(owner)-1); owner[sizeof(owner)-1] = '\0'; }
-                tok = strtok_r(NULL, " \n", &sp);
-            }
-            if (tok && strcmp(tok, "R") == 0) {
-                char* rc = strtok_r(NULL, " \n", &sp); rcount = rc ? atoi(rc) : 0;
-                for (int i = 0; i < rcount && i < 10; ++i) {
-                    char* u = strtok_r(NULL, " \n", &sp);
-                    if (!u) break; strncpy(rusers[i], u, 49); rusers[i][49] = '\0';
-                }
-                tok = strtok_r(NULL, " \n", &sp);
-            }
-            if (tok && strcmp(tok, "W") == 0) {
-                char* wc = strtok_r(NULL, " \n", &sp); wcount = wc ? atoi(wc) : 0;
-                for (int i = 0; i < wcount && i < 10; ++i) {
-                    char* u = strtok_r(NULL, " \n", &sp);
-                    if (!u) break; strncpy(wusrs[i], u, 49); wusrs[i][49] = '\0';
-                }
-            }
+        used += (size_t)n; acc[used] = '\0';
 
-            if (fname) {
-                // Register file location
-                pthread_mutex_lock(&file_map_mutex);
-                if (file_map_count < (int)(sizeof(file_map)/sizeof(file_map[0]))) {
-                    strncpy(file_map_names[file_map_count], fname, sizeof(file_map_names[file_map_count])-1);
-                    file_map_names[file_map_count][sizeof(file_map_names[file_map_count])-1] = '\0';
-                    file_map[file_map_count].ss = ss;
-                    file_map_count++;
-                }
-                pthread_mutex_unlock(&file_map_mutex);
+        char* start = acc; char* nl;
+        while ((nl = strchr(start, '\n')) != NULL) {
+            *nl = '\0';
+            char line[BUF_CMD * 2];
+            strncpy(line, start, sizeof(line)-1); line[sizeof(line)-1] = '\0';
+            start = nl + 1;
 
-                // Register/Update metadata
-                pthread_mutex_lock(&file_meta_mutex);
-                int mi = meta_index_by_name(fname);
-                if (mi < 0 && file_meta_map_count < (int)(sizeof(file_meta_map)/sizeof(file_meta_map[0]))) {
-                    strncpy(file_meta_map_names[file_meta_map_count], fname, sizeof(file_meta_map_names[file_meta_map_count]) - 1);
-                    file_meta_map_names[file_meta_map_count][sizeof(file_meta_map_names[file_meta_map_count]) - 1] = '\0';
-                    mi = file_meta_map_count++;
-                    memset(&file_meta_map[mi], 0, sizeof(FileMeta));
+            if (strncmp(line, KW_REGISTER_SS_FILE " ", strlen(KW_REGISTER_SS_FILE) + 1) == 0) {
+                char* sp = NULL;
+                strtok_r(line, " \n", &sp); // REGISTER_SS_FILE
+                char* fname = strtok_r(NULL, " \n", &sp);
+                // Optional extended metadata: OWNER <owner> R <rcount> <r...> W <wcount> <w...>
+                char owner[50] = {0};
+                int rcount = 0, wcount = 0;
+                char rusers[10][50];
+                char wusrs[10][50];
+                for (int i = 0; i < 10; ++i) { rusers[i][0] = '\0'; wusrs[i][0] = '\0'; }
+                char* tok = strtok_r(NULL, " \n", &sp);
+                if (tok && strcmp(tok, "OWNER") == 0) {
+                    char* own = strtok_r(NULL, " \n", &sp);
+                    if (own) { strncpy(owner, own, sizeof(owner)-1); owner[sizeof(owner)-1] = '\0'; }
+                    tok = strtok_r(NULL, " \n", &sp);
                 }
-                if (mi >= 0) {
-                    FileMeta* fm = &file_meta_map[mi];
-                    if (owner[0]) { strncpy(fm->owner, owner, sizeof(fm->owner)-1); fm->owner[sizeof(fm->owner)-1] = '\0'; }
-                    fm->read_count = (rcount > 10 ? 10 : rcount);
-                    for (int i = 0; i < fm->read_count; ++i) { strncpy(fm->read_access_users[i], rusers[i], 49); fm->read_access_users[i][49] = '\0'; }
-                    fm->write_count = (wcount > 10 ? 10 : wcount);
-                    for (int i = 0; i < fm->write_count; ++i) { strncpy(fm->write_access_users[i], wusrs[i], 49); fm->write_access_users[i][49] = '\0'; }
+                if (tok && strcmp(tok, "R") == 0) {
+                    char* rc = strtok_r(NULL, " \n", &sp); rcount = rc ? atoi(rc) : 0;
+                    for (int i = 0; i < rcount && i < 10; ++i) {
+                        char* u = strtok_r(NULL, " \n", &sp);
+                        if (!u) break; strncpy(rusers[i], u, 49); rusers[i][49] = '\0';
+                    }
+                    tok = strtok_r(NULL, " \n", &sp);
                 }
-                pthread_mutex_unlock(&file_meta_mutex);
+                if (tok && strcmp(tok, "W") == 0) {
+                    char* wc = strtok_r(NULL, " \n", &sp); wcount = wc ? atoi(wc) : 0;
+                    for (int i = 0; i < wcount && i < 10; ++i) {
+                        char* u = strtok_r(NULL, " \n", &sp);
+                        if (!u) break; strncpy(wusrs[i], u, 49); wusrs[i][49] = '\0';
+                    }
+                }
+
+                if (fname) {
+                    // Register file location
+                    pthread_mutex_lock(&file_map_mutex);
+                    if (file_map_count < (int)(sizeof(file_map)/sizeof(file_map[0]))) {
+                        strncpy(file_map_names[file_map_count], fname, sizeof(file_map_names[file_map_count])-1);
+                        file_map_names[file_map_count][sizeof(file_map_names[file_map_count])-1] = '\0';
+                        file_map[file_map_count].ss = ss;
+                        file_map_count++;
+                    }
+                    pthread_mutex_unlock(&file_map_mutex);
+
+                    // Register/Update metadata
+                    pthread_mutex_lock(&file_meta_mutex);
+                    int mi = meta_index_by_name(fname);
+                    if (mi < 0 && file_meta_map_count < (int)(sizeof(file_meta_map)/sizeof(file_meta_map[0]))) {
+                        strncpy(file_meta_map_names[file_meta_map_count], fname, sizeof(file_meta_map_names[file_meta_map_count]) - 1);
+                        file_meta_map_names[file_meta_map_count][sizeof(file_meta_map_names[file_meta_map_count]) - 1] = '\0';
+                        mi = file_meta_map_count++;
+                        memset(&file_meta_map[mi], 0, sizeof(FileMeta));
+                    }
+                    if (mi >= 0) {
+                        FileMeta* fm = &file_meta_map[mi];
+                        if (owner[0]) { strncpy(fm->owner, owner, sizeof(fm->owner)-1); fm->owner[sizeof(fm->owner)-1] = '\0'; }
+                        fm->read_count = (rcount > 10 ? 10 : rcount);
+                        for (int i = 0; i < fm->read_count; ++i) { strncpy(fm->read_access_users[i], rusers[i], 49); fm->read_access_users[i][49] = '\0'; }
+                        fm->write_count = (wcount > 10 ? 10 : wcount);
+                        for (int i = 0; i < fm->write_count; ++i) { strncpy(fm->write_access_users[i], wusrs[i], 49); fm->write_access_users[i][49] = '\0'; }
+                    }
+                    pthread_mutex_unlock(&file_meta_mutex);
+                }
+            } else if (strncmp(line, KW_REGISTER_SS_DONE, strlen(KW_REGISTER_SS_DONE)) == 0) {
+                log_message("SS registration complete.");
+                done = 1; break;
+            } else {
+                // ignore other lines in registration phase
             }
-        } else if (strncmp(buf, KW_REGISTER_SS_DONE, strlen(KW_REGISTER_SS_DONE)) == 0) {
-            log_message("SS registration complete.");
-            break;
-        } else {
-            // Ignore unknown during registration phase
         }
+        // Move leftover
+        size_t rem = (size_t)(acc + used - start);
+        if (rem > 0 && start != acc) memmove(acc, start, rem);
+        used = rem;
     }
 
     // Do not read from the SS socket here to avoid racing with request handlers
@@ -679,50 +705,68 @@ static int user_has_write(const FileMeta* fm, const char* user) {
 
 void do_view(ClientInfo* ci, char** args) {
     const char* flag = (args && args[0]) ? args[0] : "NULL";
-    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
 
+    typedef struct { char name[100]; char owner[50]; StorageServerInfo* ss; int show; } Entry;
+    Entry list[1000]; int count = 0; int detailed = (strcmp(flag, "-l") == 0 || strcmp(flag, "-al") == 0);
+
+    // Take a snapshot under locks (no network I/O while holding mutexes)
     pthread_mutex_lock(&file_map_mutex);
     pthread_mutex_lock(&file_meta_mutex);
-    // If -l or -al, print a header line
-    int detailed = (strcmp(flag, "-l") == 0 || strcmp(flag, "-al") == 0);
-    if (detailed) {
-        send_line(ci->socket_fd, "Filename\tWords\tChars\tLast Access Time\tOwner\n");
-    }
-    for (int i = 0; i < file_map_count; ++i) {
+    for (int i = 0; i < file_map_count && count < (int)(sizeof(list)/sizeof(list[0])); ++i) {
+        // Hide undo/temp artifacts from view
+        const char* fname = file_map_names[i];
+        size_t ln = strlen(fname);
+        if ((ln > 5 && strcmp(fname + ln - 5, ".undo") == 0) ||
+            (ln > 4 && strcmp(fname + ln - 4, ".tmp") == 0)) {
+            continue;
+        }
         int show = 0;
         if (strcmp(flag, "-a") == 0 || strcmp(flag, "-al") == 0) {
             show = 1;
         } else {
-            // check access for this user
             int mi = meta_index_by_name(file_map_names[i]);
             if (mi >= 0 && user_has_read(&file_meta_map[mi], ci->username)) show = 1;
         }
-        if (show) {
-            if (!detailed) {
-                char line[256];
-                snprintf(line, sizeof(line), "--> %s\n", file_map_names[i]);
-                send_line(ci->socket_fd, line);
-            } else {
-                // Fetch stats from SS using robust helper
-                int fi = file_index_by_name(file_map_names[i]);
-                StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
-                const char* owner = "-"; int mi = meta_index_by_name(file_map_names[i]);
-                if (mi >= 0) owner = file_meta_map[mi].owner;
-                FileStats fs; memset(&fs, 0, sizeof(fs));
-                if (ss) {
-                    pthread_mutex_lock(&ss->socket_lock);
-                    (void)fetch_stats_from_ss(ss, file_map_names[i], &fs);
-                    pthread_mutex_unlock(&ss->socket_lock);
-                }
-                char out[256];
-                snprintf(out, sizeof(out), "%s\t%s\t%s\t%s\t%s\n", file_map_names[i], fs.words, fs.chars_, fs.atime, owner);
-                send_line(ci->socket_fd, out);
-            }
-        }
+        if (!show) continue;
+        strncpy(list[count].name, file_map_names[i], sizeof(list[count].name)-1);
+        list[count].name[sizeof(list[count].name)-1] = '\0';
+        int fi = file_index_by_name(file_map_names[i]);
+        list[count].ss = (fi >= 0) ? file_map[fi].ss : NULL;
+        int mi = meta_index_by_name(file_map_names[i]);
+        if (mi >= 0) { strncpy(list[count].owner, file_meta_map[mi].owner, sizeof(list[count].owner)-1); list[count].owner[sizeof(list[count].owner)-1] = '\0'; }
+        else { strncpy(list[count].owner, "-", sizeof(list[count].owner)-1); list[count].owner[sizeof(list[count].owner)-1] = '\0'; }
+        list[count].show = 1;
+        count++;
     }
     pthread_mutex_unlock(&file_meta_mutex);
     pthread_mutex_unlock(&file_map_mutex);
 
+    // Output
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+    if (detailed) {
+        send_line(ci->socket_fd, "Filename\tWords\tChars\tLast Access Time\tOwner\n");
+    }
+    for (int i = 0; i < count; ++i) {
+        if (!detailed) {
+            char line[256];
+            snprintf(line, sizeof(line), "--> %s\n", list[i].name);
+            send_line(ci->socket_fd, line);
+        } else {
+            FileStats fs; memset(&fs, 0, sizeof(fs));
+            // Defaults to '-' if stats fetch fails
+            strncpy(fs.words, "-", sizeof(fs.words)-1); fs.words[sizeof(fs.words)-1] = '\0';
+            strncpy(fs.chars_, "-", sizeof(fs.chars_)-1); fs.chars_[sizeof(fs.chars_)-1] = '\0';
+            strncpy(fs.atime, "-", sizeof(fs.atime)-1); fs.atime[sizeof(fs.atime)-1] = '\0';
+            if (list[i].ss) {
+                pthread_mutex_lock(&list[i].ss->socket_lock);
+                (void)fetch_stats_from_ss(list[i].ss, list[i].name, &fs);
+                pthread_mutex_unlock(&list[i].ss->socket_lock);
+            }
+            char out[256];
+            snprintf(out, sizeof(out), "%s\t%s\t%s\t%s\t%s\n", list[i].name, fs.words, fs.chars_, fs.atime, list[i].owner);
+            send_line(ci->socket_fd, out);
+        }
+    }
     send_line(ci->socket_fd, KW_RES_DATA_END "\n");
 }
 
@@ -777,10 +821,28 @@ void do_info(ClientInfo* ci, char** args) {
     snprintf(line, sizeof(line), "--> Created: %s\n", fs.created); send_line(ci->socket_fd, line);
     snprintf(line, sizeof(line), "--> Last Modified: %s\n", fs.mtime); send_line(ci->socket_fd, line);
     snprintf(line, sizeof(line), "--> Size: %s bytes\n", fs.sizeb); send_line(ci->socket_fd, line);
-    // Show effective access for requesting user
+    // Show access lists (owner, Writers, Readers) and effective access for the requester
     const FileMeta* fm = &file_meta_map[mi];
+    char accbuf[BUF_CMD]; size_t off = 0; accbuf[0] = '\0';
+    off += (size_t)snprintf(accbuf + off, sizeof(accbuf) - off, "--> Access: %s (owner)", fm->owner[0] ? fm->owner : "-");
+    // Writers (exclude owner duplicate)
+    for (int i = 0; i < fm->write_count && off < sizeof(accbuf) - 16; ++i) {
+        if (fm->owner[0] && strcmp(fm->write_access_users[i], fm->owner) == 0) continue;
+        off += (size_t)snprintf(accbuf + off, sizeof(accbuf) - off, ", %s (W)", fm->write_access_users[i]);
+    }
+    // Readers (exclude owner and anyone already listed as writer)
+    for (int i = 0; i < fm->read_count && off < sizeof(accbuf) - 16; ++i) {
+        int skip = 0;
+        if (fm->owner[0] && strcmp(fm->read_access_users[i], fm->owner) == 0) skip = 1;
+        for (int j = 0; j < fm->write_count; ++j) { if (strcmp(fm->write_access_users[j], fm->read_access_users[i]) == 0) { skip = 1; break; } }
+        if (skip) continue;
+        off += (size_t)snprintf(accbuf + off, sizeof(accbuf) - off, ", %s (R)", fm->read_access_users[i]);
+    }
+    off += (size_t)snprintf(accbuf + off, sizeof(accbuf) - off, "\n");
+    send_line(ci->socket_fd, accbuf);
+
     const char* acc = user_has_write(fm, ci->username) ? "RW" : (user_has_read(fm, ci->username) ? "R" : "-");
-    snprintf(line, sizeof(line), "--> Access: %s (%s)\n", ci->username, acc); send_line(ci->socket_fd, line);
+    snprintf(line, sizeof(line), "--> Access (you): %s (%s)\n", ci->username, acc); send_line(ci->socket_fd, line);
     snprintf(line, sizeof(line), "--> Last Accessed: %s\n", fs.atime); send_line(ci->socket_fd, line);
     send_line(ci->socket_fd, KW_RES_DATA_END "\n");
 
