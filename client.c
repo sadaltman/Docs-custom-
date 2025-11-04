@@ -70,6 +70,33 @@ static void strip_newline(char* s) {
     if (n > 0 && s[n-1] == '\n') s[n-1] = '\0';
 }
 
+/* Helper to parse and display error with code */
+static void print_error_message(const char* err_line) {
+    // Expected format: "RES_ERROR <code> <message>\n"
+    int code = -1;
+    char msg[512] = "";
+    
+    const char* after_keyword = err_line + strlen(KW_RES_ERROR);
+    while (*after_keyword == ' ') after_keyword++;
+    
+    if (sscanf(after_keyword, "%d", &code) == 1) {
+        // Skip code and extract message
+        const char* msg_start = after_keyword;
+        while (*msg_start && (*msg_start >= '0' && *msg_start <= '9')) msg_start++;
+        while (*msg_start == ' ') msg_start++;
+        strncpy(msg, msg_start, sizeof(msg)-1);
+        msg[sizeof(msg)-1] = '\0';
+        // Remove trailing newline
+        size_t len = strlen(msg);
+        if (len > 0 && msg[len-1] == '\n') msg[len-1] = '\0';
+        
+        fprintf(stderr, "ERROR [%d]: %s\n", code, msg);
+    } else {
+        // Fallback: no numeric code found, print as-is
+        fputs(err_line, stderr);
+    }
+}
+
 static void print_until_end_marker_initial(int sockfd) {
     char buf[BUF_DATA + 1];
     int first_chunk = 1;
@@ -96,7 +123,7 @@ static void print_until_end_marker_initial(int sockfd) {
                     if (copy > sizeof(acc) - 1 - used) copy = sizeof(acc) - 1 - used;
                     memcpy(acc + used, buf, copy); used += copy; acc[used] = '\0';
                 }
-                fputs(acc, stdout);
+                print_error_message(acc);
                 break;
             }
             // Skip RES_DATA_START if present
@@ -177,7 +204,7 @@ int get_ss_location(int ns_socket_fd, char* username, char* filename, char* oper
     }
     resp[n] = '\0';
     if (starts_with(resp, KW_RES_ERROR)) {
-        fputs(resp, stdout);
+        print_error_message(resp);
         return -1;
     }
     if (starts_with(resp, KW_RES_LOCATION)) {
@@ -431,7 +458,7 @@ void handle_write(int ns_socket_fd, char* username, char** args) {
     }
     resp[n] = '\0';
     if (starts_with(resp, KW_RES_ERROR)) {
-        fputs(resp, stdout);
+        print_error_message(resp);
         close(ssfd);
         return;
     }
@@ -516,6 +543,55 @@ void handle_command(int ns_socket_fd, char* username, char* command, char** args
     }
 }
 
+/* Parse command line with quote support (both " and ') */
+static int parse_command_line(char* line, char** command, char* args[10]) {
+    char* p = line;
+    int idx = 0;
+    int is_command = 1;
+    
+    // Skip leading whitespace
+    while (*p && (*p == ' ' || *p == '\t')) p++;
+    
+    while (*p && idx < 10) {
+        // Skip whitespace between tokens
+        while (*p && (*p == ' ' || *p == '\t')) p++;
+        if (!*p) break;
+        
+        char* token_start = p;
+        char quote = 0;
+        
+        // Check if token starts with quote
+        if (*p == '"' || *p == '\'') {
+            quote = *p;
+            p++;
+            token_start = p;
+            // Find closing quote
+            while (*p && *p != quote) p++;
+            if (*p == quote) {
+                *p = '\0'; // Terminate the token
+                p++;
+            }
+        } else {
+            // Regular token - read until space or newline
+            while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
+            if (*p) {
+                *p = '\0';
+                p++;
+            }
+        }
+        
+        if (is_command) {
+            *command = token_start;
+            is_command = 0;
+        } else {
+            args[idx++] = token_start;
+        }
+    }
+    
+    args[idx] = NULL;
+    return idx;
+}
+
 void run_shell(int ns_socket_fd, char* username) {
     char line[BUF_CMD];
     while (1) {
@@ -525,17 +601,14 @@ void run_shell(int ns_socket_fd, char* username) {
             // EOF
             break;
         }
-        char* token = strtok(line, " \n");
-        if (!token) continue; // empty input
-        char* command = token;
+        
+        char* command = NULL;
         char* args[10];
-        int idx = 0;
-        while ((token = strtok(NULL, " \n")) != NULL && idx < 9) {
-            args[idx++] = token;
-        }
-        args[idx] = NULL;
-
+        parse_command_line(line, &command, args);
+        
+        if (!command || strlen(command) == 0) continue; // empty input
         if (strcmp(command, "exit") == 0) break;
+        
         handle_command(ns_socket_fd, username, command, args);
     }
 }

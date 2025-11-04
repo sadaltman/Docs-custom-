@@ -1,8 +1,0 @@
-[2025-11-03 15:50:17] Storage Server registered with Name Server.
-[2025-11-03 15:50:17] Storage Server listening on 6001
-[2025-11-03 15:50:42] SS: CMD_CREATE new.txt owner=Sahaj
-[2025-11-03 15:50:42] SS: ACK_CREATE new.txt -> NS
-[2025-11-03 15:58:30] SS: REQ_STATS new.txt
-[2025-11-03 15:58:30] SS: REQ_STATS new.txt sent
-[2025-11-03 15:59:15] SS: REQ_STATS new.txt
-[2025-11-03 15:59:15] SS: REQ_STATS new.txt sent

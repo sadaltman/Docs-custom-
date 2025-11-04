@@ -126,8 +126,32 @@ static int send_all(int fd, const char* buf, size_t len) {
     return 0;
 }
 
+/* Fallback error code definitions in case common.h isn't available to the build
+ * (keeps this file self-contained for static checks). These match the values
+ * defined in common.h.
+ */
+#ifndef ERR_OK
+#define ERR_OK 0
+#define ERR_UNKNOWN_COMMAND 1
+#define ERR_FILE_NOT_FOUND 2
+#define ERR_ACCESS_DENIED 3
+#define ERR_FILE_EXISTS 4
+#define ERR_NO_SS_AVAILABLE 5
+#define ERR_SS_COMMUNICATION 6
+#define ERR_INVALID_ARGS 7
+#define ERR_LOCKED 8
+#define ERR_INVALID_INDEX 9
+#define ERR_INTERNAL 10
+#endif
+
 static int send_line(int fd, const char* s) {
     return send_all(fd, s, strlen(s));
+}
+
+static void send_error_ss(int fd, int code, const char* msg) {
+    char buf[512];
+    snprintf(buf, sizeof(buf), KW_RES_ERROR " %d %s\n", code, msg);
+    send_line(fd, buf);
 }
 
 static void log_message(char* message) {
@@ -136,8 +160,15 @@ static void log_message(char* message) {
     localtime_r(&now, &tmv);
     char ts[32];
     strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+    // Print to console for live visibility
     printf("[%s] %s\n", ts, message);
     fflush(stdout);
+    // Append to log file
+    FILE* lf = fopen("ss.log", "a");
+    if (lf) {
+        fprintf(lf, "[%s] %s\n", ts, message);
+        fclose(lf);
+    }
 }
 
 static void build_path(char* buffer, size_t buf_size, const char* dir, const char* file) {
@@ -172,21 +203,8 @@ static int ensure_dirs(void) {
     mkdir(g_data_dir, 0755);
     mkdir(files_dir, 0755);
     mkdir(meta_dir, 0755);
-    // Proactively clean up any stale temporary files from previous runs
-    DIR* d = opendir(files_dir);
-    if (d) {
-        struct dirent* ent;
-        while ((ent = readdir(d)) != NULL) {
-            const char* name = ent->d_name;
-            size_t ln = strlen(name);
-            if (ln > 4 && strcmp(name + ln - 4, ".tmp") == 0) {
-                char tmppath[1024];
-                build_path(tmppath, sizeof(tmppath), files_dir, name);
-                remove(tmppath);
-            }
-        }
-        closedir(d);
-    }
+    // IMPORTANT: Do NOT delete .tmp files on startup. They may hold uncommitted writes.
+    // Startup should preserve these so that subsequent reads prefer .tmp if present.
     return 0;
 }
 
@@ -524,7 +542,8 @@ static void do_read_common(int fd, const char* filename) {
     char files_dir[512]; build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
     char file_path[1024]; build_path(file_path, sizeof(file_path), files_dir, filename);
     FILE* f = fopen(file_path, "rb");
-    if (!f) { send_line(fd, KW_RES_ERROR " File not found.\n"); return; }
+    if (!f) { send_error_ss(fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    char lb[256]; snprintf(lb, sizeof(lb), "SS: READ %s -> fd=%d", filename, fd); log_message(lb);
     send_line(fd, KW_RES_DATA_START "\n");
     char buf[BUF_DATA]; size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) { if (send_all(fd, buf, n) < 0) break; }
@@ -538,7 +557,8 @@ static void do_read_for_ns(const char* filename) { do_read_common(g_ns_socket_fd
 static void do_stream(int client_socket_fd, const char* filename) {
     char files_dir[512]; build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
     char file_path[1024]; build_path(file_path, sizeof(file_path), files_dir, filename);
-    FILE* f = fopen(file_path, "r"); if (!f) { send_line(client_socket_fd, KW_RES_ERROR " File not found.\n"); return; }
+    FILE* f = fopen(file_path, "r"); if (!f) { send_error_ss(client_socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    { char lb[256]; snprintf(lb, sizeof(lb), "SS: STREAM %s -> fd=%d", filename, client_socket_fd); log_message(lb); }
     char word[512];
     while (fscanf(f, "%511s", word) == 1) { char line[BUF_CMD + 600]; snprintf(line, sizeof(line), KW_DATA_STREAM_WORD " %s\n", word); if (send_line(client_socket_fd, line) < 0) break; usleep(100000); }
     fclose(f); send_line(client_socket_fd, KW_DATA_STREAM_END "\n");
@@ -550,8 +570,9 @@ static void do_undo(int client_socket_fd, const char* filename) {
     build_path(file_path, sizeof(file_path), files_dir, filename);
     build_path(undo_path, sizeof(undo_path), files_dir, filename);
     strncat(undo_path, ".undo", sizeof(undo_path)-strlen(undo_path)-1);
-    if (rename(undo_path, file_path) == 0) send_line(client_socket_fd, KW_RES_OK " Undo Successful!\n");
-    else send_line(client_socket_fd, KW_RES_ERROR " Nothing to undo.\n");
+    if (rename(undo_path, file_path) == 0) {
+        log_message("SS: UNDO applied"); send_line(client_socket_fd, KW_RES_OK " Undo Successful!\n");
+    } else { send_error_ss(client_socket_fd, ERR_INVALID_ARGS, "Nothing to undo"); }
 }
 
 static int is_locked(const char* filename, int sentence_num) {
@@ -566,11 +587,11 @@ static int do_write_lock(int client_socket_fd, const char* filename, int sentenc
     free(full);
     if (sentence_num == scount && scount > 0) {
         char* last = sentences[scount - 1]; size_t L = strlen(last);
-        if (!(L > 0 && (last[L-1] == '.' || last[L-1] == '!' || last[L-1] == '?'))) { free_str_array(sentences, scount); send_line(client_socket_fd, KW_RES_ERROR " Sentence index out of range.\n"); return -1; }
+    if (!(L > 0 && (last[L-1] == '.' || last[L-1] == '!' || last[L-1] == '?'))) { free_str_array(sentences, scount); send_error_ss(client_socket_fd, ERR_INVALID_INDEX, "Sentence index out of range"); return -1; }
     }
-    if (sentence_num < 0 || sentence_num > scount) { free_str_array(sentences, scount); send_line(client_socket_fd, KW_RES_ERROR " Invalid sentence index.\n"); return -1; }
+    if (sentence_num < 0 || sentence_num > scount) { free_str_array(sentences, scount); send_error_ss(client_socket_fd, ERR_INVALID_INDEX, "Invalid sentence index"); return -1; }
     pthread_mutex_lock(&g_lock_list_mutex);
-    if (is_locked(filename, sentence_num)) { pthread_mutex_unlock(&g_lock_list_mutex); free_str_array(sentences, scount); send_line(client_socket_fd, KW_RES_ERROR " Sentence locked by other user.\n"); return -1; }
+    if (is_locked(filename, sentence_num)) { pthread_mutex_unlock(&g_lock_list_mutex); free_str_array(sentences, scount); send_error_ss(client_socket_fd, ERR_LOCKED, "Sentence locked by other user"); return -1; }
     if (g_active_lock_count < (int)(sizeof(g_active_locks)/sizeof(g_active_locks[0]))) {
         strncpy(g_active_locks[g_active_lock_count].filename, filename, sizeof(g_active_locks[g_active_lock_count].filename)-1);
         g_active_locks[g_active_lock_count].filename[sizeof(g_active_locks[g_active_lock_count].filename)-1] = '\0';
@@ -597,6 +618,7 @@ static int do_write_lock(int client_socket_fd, const char* filename, int sentenc
     build_path(undo_path, sizeof(undo_path), files_dir, filename);
     strncat(undo_path, ".undo", sizeof(undo_path)-strlen(undo_path)-1);
     copy_file(file_path, undo_path);
+    { char lb[256]; snprintf(lb, sizeof(lb), "SS: LOCK %s[%d] by %s", filename, sentence_num, user ? user : "?"); log_message(lb); }
     send_line(client_socket_fd, KW_RES_OK " Sentence locked.\n");
     return 0;
 }
@@ -638,8 +660,22 @@ static int write_whole_tmp(const char* filename, const char* content, size_t len
 static char** split_sentences(const char* text, int* count) {
     size_t n = strlen(text); char* copy = (char*)malloc(n + 1); strcpy(copy, text);
     char** arr = (char**)malloc(sizeof(char*) * 2048); int cnt = 0; char* start = copy;
+    int in_quote = 0; char quote_char = 0;
+    
     for (size_t i = 0; i < n; ++i) {
-        if (copy[i] == '.' || copy[i] == '!' || copy[i] == '?') {
+        // Track quote state
+        if ((copy[i] == '"' || copy[i] == '\'') && (i == 0 || copy[i-1] != '\\')) {
+            if (!in_quote) {
+                in_quote = 1;
+                quote_char = copy[i];
+            } else if (copy[i] == quote_char) {
+                in_quote = 0;
+                quote_char = 0;
+            }
+        }
+        
+        // Only split on delimiters when NOT inside quotes
+        if (!in_quote && (copy[i] == '.' || copy[i] == '!' || copy[i] == '?')) {
             size_t len = (copy + i + 1) - start; char* s = (char*)malloc(len + 1);
             memcpy(s, start, len); s[len] = '\0'; arr[cnt++] = s; start = copy + i + 1;
         }
@@ -706,6 +742,14 @@ static char* join_words(char** words, int count) {
 }
 
 static int do_write_update(const char* filename, int sentence_num, int word_index, const char* content) {
+    // Strip trailing whitespace from content
+    char* content_copy = strdup(content);
+    size_t clen = strlen(content_copy);
+    while (clen > 0 && (content_copy[clen-1] == ' ' || content_copy[clen-1] == '\t' || 
+                        content_copy[clen-1] == '\r' || content_copy[clen-1] == '\n')) {
+        content_copy[--clen] = '\0';
+    }
+    
     // Prefer session-aware update to keep the locked sentence stable across updates
     int rc = -1;
     pthread_mutex_lock(&g_session_mutex);
@@ -718,16 +762,16 @@ static int do_write_update(const char* filename, int sentence_num, int word_inde
         if (word_index < 0 || word_index > wcount) {
             for (int i = 0; i < wcount; ++i) free(words[i]); free(words);
             pthread_mutex_unlock(&g_session_mutex);
+            free(content_copy);
             return -1;
         }
-        int ccount = 0; char** cwords = split_words(content, &ccount);
-        char** new_words = (char**)malloc(sizeof(char*) * (wcount + ccount + 1)); int pos = 0;
+        // Treat content as a SINGLE word (don't split it)
+        char** new_words = (char**)malloc(sizeof(char*) * (wcount + 2)); int pos = 0;
         for (int i = 0; i < word_index; ++i) new_words[pos++] = strdup(words[i]);
-        for (int i = 0; i < ccount; ++i) new_words[pos++] = strdup(cwords[i]);
+        new_words[pos++] = strdup(content_copy); // Insert content as single word
         for (int i = word_index; i < wcount; ++i) new_words[pos++] = strdup(words[i]);
         int new_wcount = pos;
         for (int i = 0; i < wcount; ++i) free(words[i]); free(words);
-        for (int i = 0; i < ccount; ++i) free(cwords[i]); free(cwords);
         char* new_sentence = join_words(new_words, new_wcount); for (int i = 0; i < new_wcount; ++i) free(new_words[i]); free(new_words);
         if (s->cur) free(s->cur); s->cur = new_sentence;
 
@@ -737,6 +781,7 @@ static int do_write_update(const char* filename, int sentence_num, int word_inde
         pthread_mutex_unlock(&g_session_mutex);
         // Do not write .tmp during session; commit happens on release with merge
         free(full);
+        free(content_copy);
         return 0;
     }
     pthread_mutex_unlock(&g_session_mutex);
@@ -744,18 +789,17 @@ static int do_write_update(const char* filename, int sentence_num, int word_inde
     // Fallback to original behavior (should be rare)
     size_t len; char* full = read_whole_file_preferring_tmp(filename, &len);
     int scount = 0; char** sentences = split_sentences(full, &scount); free(full);
-    if (sentence_num < 0 || sentence_num > scount) { free_str_array(sentences, scount); return -1; }
+    if (sentence_num < 0 || sentence_num > scount) { free_str_array(sentences, scount); free(content_copy); return -1; }
     const char* base_sentence = ""; if (sentence_num < scount) base_sentence = sentences[sentence_num];
     int wcount = 0; char** words = split_words(base_sentence, &wcount);
-    if (word_index < 0 || word_index > wcount) { for (int i = 0; i < wcount; ++i) free(words[i]); free(words); free_str_array(sentences, scount); return -1; }
-    int ccount = 0; char** cwords = split_words(content, &ccount);
-    char** new_words = (char**)malloc(sizeof(char*) * (wcount + ccount + 1)); int pos = 0;
+    if (word_index < 0 || word_index > wcount) { for (int i = 0; i < wcount; ++i) free(words[i]); free(words); free_str_array(sentences, scount); free(content_copy); return -1; }
+    // Treat content as a SINGLE word (don't split it)
+    char** new_words = (char**)malloc(sizeof(char*) * (wcount + 2)); int pos = 0;
     for (int i = 0; i < word_index; ++i) new_words[pos++] = strdup(words[i]);
-    for (int i = 0; i < ccount; ++i) new_words[pos++] = strdup(cwords[i]);
+    new_words[pos++] = strdup(content_copy); // Insert content as single word
     for (int i = word_index; i < wcount; ++i) new_words[pos++] = strdup(words[i]);
     int new_wcount = pos;
     for (int i = 0; i < wcount; ++i) free(words[i]); free(words);
-    for (int i = 0; i < ccount; ++i) free(cwords[i]); free(cwords);
     char* new_sentence = join_words(new_words, new_wcount); for (int i = 0; i < new_wcount; ++i) free(new_words[i]); free(new_words);
 
     // Replace in-place without re-splitting
@@ -767,7 +811,7 @@ static int do_write_update(const char* filename, int sentence_num, int word_inde
     free_str_array(sentences, scount);
     size_t out_len; char* rebuilt = join_sentences(merged, m, &out_len); for (int i = 0; i < m; ++i) free(merged[i]); free(merged); free(new_sentence);
     // Fallback path (no session found): write directly to tmp
-    rc = write_whole_tmp(filename, rebuilt, out_len); free(rebuilt); return rc;
+    rc = write_whole_tmp(filename, rebuilt, out_len); free(rebuilt); free(content_copy); return rc;
 }
 
 static int do_write_release(const char* filename, int sentence_num) {
@@ -872,7 +916,7 @@ static void write_session_loop(int client_socket_fd, const char* filename, int s
         char* sp = NULL; char* cmd = strtok_r(buf, " \n", &sp);
         if (!cmd) continue;
         if (strcmp(cmd, "DATA_WRITE_UPDATE") == 0) {
-            char* idxs = strtok_r(NULL, " \n", &sp); char* content = sp; if (!idxs || !content) { send_line(client_socket_fd, KW_RES_ERROR " Invalid format.\n"); continue; }
+            char* idxs = strtok_r(NULL, " \n", &sp); char* content = sp; if (!idxs || !content) { send_error_ss(client_socket_fd, ERR_INVALID_ARGS, "Invalid format"); continue; }
             while (*content == ' ') content++;
             int widx = 0; int use_end = 0; int valid = 1;
             if (strcmp(idxs, "END") == 0) { use_end = 1; widx = -1; }
@@ -881,13 +925,13 @@ static void write_session_loop(int client_socket_fd, const char* filename, int s
                 for (char* p = idxs; *p; ++p) { if (*p < '0' || *p > '9') { valid = 0; break; } }
                 if (valid) widx = atoi(idxs);
             }
-            if (!valid) { send_line(client_socket_fd, KW_RES_ERROR " Invalid indices or write error.\n"); continue; }
+            if (!valid) { send_error_ss(client_socket_fd, ERR_INVALID_INDEX, "Invalid indices or write error"); continue; }
             if (do_write_update(filename, sentence_num, widx, content) == 0) send_line(client_socket_fd, KW_RES_OK " Update applied.\n");
-            else send_line(client_socket_fd, KW_RES_ERROR " Invalid indices or write error.\n");
+            else send_error_ss(client_socket_fd, ERR_INVALID_INDEX, "Invalid indices or write error");
         } else if (strcmp(cmd, "CMD_WRITE_RELEASE") == 0) {
             int rc = do_write_release(filename, sentence_num);
             if (rc == 0) send_line(client_socket_fd, KW_RES_OK " Write Successful!\n");
-            else send_line(client_socket_fd, KW_RES_ERROR " Write denied: access revoked.\n");
+            else send_error_ss(client_socket_fd, ERR_ACCESS_DENIED, "Write denied: access revoked");
             break;
         }
     }
@@ -902,7 +946,7 @@ static void* handle_client_request(void* arg) {
     else if (strcmp(cmd, "REQ_STREAM") == 0) { char* user = strtok_r(NULL, " \n", &sp); char* fname = strtok_r(NULL, " \n", &sp); (void)user; do_stream(client_fd, fname); }
     else if (strcmp(cmd, "REQ_UNDO") == 0) { char* user = strtok_r(NULL, " \n", &sp); char* fname = strtok_r(NULL, " \n", &sp); (void)user; do_undo(client_fd, fname); }
     else if (strcmp(cmd, "REQ_WRITE_LOCK") == 0) { char* user = strtok_r(NULL, " \n", &sp); char* fname = strtok_r(NULL, " \n", &sp); char* sidx = strtok_r(NULL, " \n", &sp); int sentence_num = sidx ? atoi(sidx) : -1; if (fname && sentence_num >= 0 && do_write_lock(client_fd, fname, sentence_num, user ? user : "") == 0) { write_session_loop(client_fd, fname, sentence_num); } }
-    else { send_line(client_fd, KW_RES_ERROR " Unknown command.\n"); }
+    else { send_error_ss(client_fd, ERR_UNKNOWN_COMMAND, "Unknown command"); }
     close(client_fd); pthread_exit(NULL);
 }
 

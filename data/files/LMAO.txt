@@ -1,0 +1,1 @@
+echo "Done!". ls echo "Running diagnostics. . . " ls

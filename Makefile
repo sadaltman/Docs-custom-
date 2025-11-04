@@ -13,4 +13,4 @@ storageserver: storageserver.c common.h
 	$(CC) $(CFLAGS) -pthread storageserver.c -o storageserver
 
 clean:
-	rm -f client nameserver storageserver
+	rm -f client nameserver storageserver *.log
