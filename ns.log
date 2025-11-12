@@ -1,0 +1,39 @@
+[2025-11-12 12:30:03] Name Server listening...
+[2025-11-12 12:30:06] SS REGISTER from 127.0.0.1:53728 fd=4
+[2025-11-12 12:30:06] SS connected: 127.0.0.1:6001 fd=4
+[2025-11-12 12:30:07] SS registration complete.
+[2025-11-12 12:30:07] SS registration thread exiting (handover to request handlers).
+
+[2025-11-12 12:30:11] Client REGISTER from 127.0.0.1:53738 fd=5
+[2025-11-12 12:30:11] Client connected: sahaj fd=5
+[2025-11-12 12:30:14] Received from sahaj: REQ_LISTFOLDERS sahaj NULL
+
+[2025-11-12 12:30:19] Received from sahaj: REQ_VIEWFOLDER sahaj hello2 NULL
+
+[2025-11-12 12:30:19] Received from sahaj: REQ_VIEWFOLDER sahaj hello2 NULL
+
+[2025-11-12 12:48:46] Name Server listening...
+[2025-11-12 12:48:55] SS REGISTER from 127.0.0.1:59676 fd=4
+[2025-11-12 12:48:55] SS connected: 127.0.0.1:6005 fd=4
+[2025-11-12 12:48:56] SS registration complete.
+[2025-11-12 12:48:56] SS registration thread exiting (handover to request handlers).
+
+[2025-11-12 12:52:14] Client REGISTER from 127.0.0.1:44892 fd=5
+[2025-11-12 12:52:14] Client connected: alice fd=5
+[2025-11-12 12:52:14] Received from alice: REQ_CREATE alice testc.txt
+
+[2025-11-12 12:52:14] NS->SS CMD_CREATE testc.txt owner=alice
+[2025-11-12 12:52:14] Received from alice: REQ_CHECKPOINT alice testc.txt v1
+
+[2025-11-12 12:52:14] Received from alice: REQ_LISTCHECKPOINTS alice testc.txt
+
+[2025-11-12 12:52:14] Received from alice: REQ_VIEWCHECKPOINT alice testc.txt v1
+
+[2025-11-12 12:52:14] Received from alice: REQ_REVERTCHECKPOINT alice testc.txt v1
+
+[2025-11-12 12:52:14] Client disconnected: alice fd=5
+[2025-11-12 12:55:10] Client REGISTER from 127.0.0.1:47638 fd=6
+[2025-11-12 12:55:10] Client connected: alice fd=6
+[2025-11-12 12:55:10] Received from alice: REQ_CREATE alice testc.txt
+
+[2025-11-12 12:55:10] NS->SS CMD_CREATE testc.txt owner=alice

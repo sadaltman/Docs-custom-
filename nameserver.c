@@ -23,6 +23,10 @@
 #define KW_ACK_REGISTER "ACK_REGISTER"
 #define KW_ACK_CREATE "ACK_CREATE"
 #define KW_ACK_DELETE "ACK_DELETE"
+#define KW_ACK_CREATEFOLDER "ACK_CREATEFOLDER"
+#define KW_ACK_MOVE "ACK_MOVE"
+#define KW_ACK_CHECKPOINT "ACK_CHECKPOINT"
+#define KW_ACK_REVERT "ACK_REVERT"
 
 #define KW_REGISTER "REGISTER"
 #define KW_REGISTER_SS "REGISTER_SS"
@@ -31,12 +35,21 @@
 
 #define KW_CMD_CREATE "CMD_CREATE"
 #define KW_CMD_DELETE "CMD_DELETE"
+#define KW_CMD_CREATEFOLDER "CMD_CREATEFOLDER"
+#define KW_CMD_MOVE "CMD_MOVE"
+#define KW_CMD_CHECKPOINT "CMD_CHECKPOINT"
+#define KW_CMD_VIEWCHECKPOINT "CMD_VIEWCHECKPOINT"
+#define KW_CMD_LISTCHECKPOINTS "CMD_LISTCHECKPOINTS"
+#define KW_CMD_REVERT "CMD_REVERT"
 #define KW_REQ_READ_NS_INTERNAL "REQ_READ __NS_INTERNAL__"
 // Stats request to SS (internal)
 #define KW_REQ_STATS_NS_INTERNAL "REQ_STATS __NS_INTERNAL__"
 // Metadata sync commands to Storage Server
 #define KW_CMD_META_ADD "CMD_META_ADD"
 #define KW_CMD_META_REM "CMD_META_REM"
+// Access request persistence with Storage Servers
+#define KW_CMD_META_REQ_ADD "CMD_META_REQ_ADD"
+#define KW_CMD_META_REQ_REM "CMD_META_REQ_REM"
 
 /* Data structures */
 typedef struct {
@@ -57,6 +70,11 @@ typedef struct {
     char write_access_users[10][50];
     int read_count;
     int write_count;
+    char last_access_user[50];
+    // Pending access requests (persisted on SS). type: 'R' or 'W'
+    char req_users[20][50];
+    char req_types[20];
+    int req_count;
 } FileMeta;
 
 typedef struct {
@@ -89,6 +107,53 @@ static FileMeta file_meta_map[1000];
 static char file_meta_map_names[1000][100];
 static int file_meta_map_count = 0;
 static pthread_mutex_t file_meta_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+// Folder registry (hierarchical paths ending with '/')
+static char folder_names[1000][200];
+static char folder_owners[1000][50];
+static int folder_count = 0;
+static pthread_mutex_t folder_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+// ---- Folder persistence ----
+static const char* FOLDERS_META_FILE = "folders.meta";
+
+static void save_folders(void) {
+    pthread_mutex_lock(&folder_mutex);
+    char tmpname[64]; snprintf(tmpname, sizeof(tmpname), "%s.tmp", FOLDERS_META_FILE);
+    FILE* f = fopen(tmpname, "w");
+    if (f) {
+        for (int i = 0; i < folder_count; ++i) {
+            fprintf(f, "%s\t%s\n", folder_names[i], folder_owners[i]);
+        }
+        fclose(f);
+        rename(tmpname, FOLDERS_META_FILE);
+    }
+    pthread_mutex_unlock(&folder_mutex);
+}
+
+static void load_folders(void) {
+    pthread_mutex_lock(&folder_mutex);
+    FILE* f = fopen(FOLDERS_META_FILE, "r");
+    if (!f) { pthread_mutex_unlock(&folder_mutex); return; }
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
+        char* tab = strchr(line, '\t');
+        if (!tab) continue;
+        *tab = '\0';
+        const char* folder = line;
+        const char* owner = tab + 1;
+        if (folder_count < (int)(sizeof(folder_names)/sizeof(folder_names[0]))) {
+            strncpy(folder_names[folder_count], folder, sizeof(folder_names[folder_count])-1);
+            folder_names[folder_count][sizeof(folder_names[folder_count])-1] = '\0';
+            strncpy(folder_owners[folder_count], owner, sizeof(folder_owners[folder_count])-1);
+            folder_owners[folder_count][sizeof(folder_owners[folder_count])-1] = '\0';
+            folder_count++;
+        }
+    }
+    fclose(f);
+    pthread_mutex_unlock(&folder_mutex);
+}
 
 static char user_list[100][50];
 static int user_count = 0;
@@ -173,8 +238,21 @@ void do_addaccess(ClientInfo* ci, char** args);
 void do_remaccess(ClientInfo* ci, char** args);
 void do_create(ClientInfo* ci, char** args);
 void do_delete(ClientInfo* ci, char** args);
+void do_createfolder(ClientInfo* ci, char** args);
+void do_move(ClientInfo* ci, char** args);
+void do_viewfolder(ClientInfo* ci, char** args);
+void do_listfolders(ClientInfo* ci, char** args);
 void do_location(ClientInfo* ci, char** args);
 void do_exec(ClientInfo* ci, char** args);
+// Bonus: Access Requests
+void do_requestaccess(ClientInfo* ci, char** args);
+// Checkpoints
+void do_checkpoint(ClientInfo* ci, char** args);
+void do_listcheckpoints(ClientInfo* ci, char** args);
+void do_viewcheckpoint(ClientInfo* ci, char** args);
+void do_revertcheckpoint(ClientInfo* ci, char** args);
+void do_listrequests(ClientInfo* ci, char** args);
+void do_respondrequest(ClientInfo* ci, char** args);
 
 /* Utilities */
 static int send_all(int fd, const char* buf, size_t len) {
@@ -388,6 +466,8 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
+    // Load persisted folders registry before serving
+    load_folders();
     log_message("Name Server listening...");
 
     while (1) {
@@ -511,11 +591,12 @@ void* handle_storage_server(void* arg) {
                 char* sp = NULL;
                 strtok_r(line, " \n", &sp); // REGISTER_SS_FILE
                 char* fname = strtok_r(NULL, " \n", &sp);
-                // Optional extended metadata: OWNER <owner> R <rcount> <r...> W <wcount> <w...>
+                // Optional extended metadata: OWNER <owner> R <rcount> <r...> W <wcount> <w...> [Q <qcount> <user:type>...]
                 char owner[50] = {0};
                 int rcount = 0, wcount = 0;
                 char rusers[10][50];
                 char wusrs[10][50];
+                int qcount = 0; char qusers[20][50]; char qtypes[20];
                 for (int i = 0; i < 10; ++i) { rusers[i][0] = '\0'; wusrs[i][0] = '\0'; }
                 char* tok = strtok_r(NULL, " \n", &sp);
                 if (tok && strcmp(tok, "OWNER") == 0) {
@@ -537,6 +618,23 @@ void* handle_storage_server(void* arg) {
                         char* u = strtok_r(NULL, " \n", &sp);
                         if (!u) break; strncpy(wusrs[i], u, 49); wusrs[i][49] = '\0';
                     }
+                    tok = strtok_r(NULL, " \n", &sp);
+                }
+                if (tok && strcmp(tok, "Q") == 0) {
+                    char* qc = strtok_r(NULL, " \n", &sp); qcount = qc ? atoi(qc) : 0;
+                    for (int i = 0; i < qcount && i < 20; ++i) {
+                        char* pair = strtok_r(NULL, " \n", &sp);
+                        if (!pair) break;
+                        // pair format: user:type
+                        char* colon = strrchr(pair, ':');
+                        if (colon && colon[1]) {
+                            *colon = '\0';
+                            strncpy(qusers[i], pair, 49); qusers[i][49] = '\0';
+                            qtypes[i] = colon[1];
+                        } else {
+                            qusers[i][0] = '\0'; qtypes[i] = 0;
+                        }
+                    }
                 }
 
                 if (fname) {
@@ -555,6 +653,9 @@ void* handle_storage_server(void* arg) {
                             for (int i = 0; i < fm->read_count; ++i) { strncpy(fm->read_access_users[i], rusers[i], 49); fm->read_access_users[i][49] = '\0'; }
                             fm->write_count = (wcount > 10 ? 10 : wcount);
                             for (int i = 0; i < fm->write_count; ++i) { strncpy(fm->write_access_users[i], wusrs[i], 49); fm->write_access_users[i][49] = '\0'; }
+                            fm->last_access_user[0] = '\0';
+                            fm->req_count = (qcount > 20 ? 20 : qcount);
+                            for (int i = 0; i < fm->req_count; ++i) { strncpy(fm->req_users[i], qusers[i], 49); fm->req_users[i][49] = '\0'; fm->req_types[i] = qtypes[i]; }
                         }
                     } else {
                         // New file - add to both arrays at the SAME index
@@ -578,6 +679,9 @@ void* handle_storage_server(void* arg) {
                             for (int i = 0; i < fm->read_count; ++i) { strncpy(fm->read_access_users[i], rusers[i], 49); fm->read_access_users[i][49] = '\0'; }
                             fm->write_count = (wcount > 10 ? 10 : wcount);
                             for (int i = 0; i < fm->write_count; ++i) { strncpy(fm->write_access_users[i], wusrs[i], 49); fm->write_access_users[i][49] = '\0'; }
+                            fm->last_access_user[0] = '\0';
+                            fm->req_count = (qcount > 20 ? 20 : qcount);
+                            for (int i = 0; i < fm->req_count; ++i) { strncpy(fm->req_users[i], qusers[i], 49); fm->req_users[i][49] = '\0'; fm->req_types[i] = qtypes[i]; }
                             file_meta_map_count++;
                             
                             // Update hashmap mapping name -> idx (same for both arrays)
@@ -729,6 +833,21 @@ void* handle_client(void* arg) {
             do_view(ci, flags);
         } else if (strcmp(cmd, "REQ_LIST_USERS") == 0) {
             do_list_users(ci, NULL);
+        } else if (strcmp(cmd, "REQ_VIEWFOLDER") == 0) {
+            // REQ_VIEWFOLDER <user> <folder> <flag>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* folder = strtok_r(NULL, " \n", &sp);
+            char* flag = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[3] = {folder, flag, NULL};
+            do_viewfolder(ci, a);
+        } else if (strcmp(cmd, "REQ_LISTFOLDERS") == 0) {
+            // REQ_LISTFOLDERS <user> <flag>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* flag = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[2] = {flag, NULL};
+            do_listfolders(ci, a);
         } else if (strcmp(cmd, "REQ_INFO") == 0) {
             char* user = strtok_r(NULL, " \n", &sp);
             char* fname = strtok_r(NULL, " \n", &sp);
@@ -756,12 +875,25 @@ void* handle_client(void* arg) {
             (void)user;
             char* a[2] = {fname, NULL};
             do_create(ci, a);
+        } else if (strcmp(cmd, "REQ_CREATEFOLDER") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* folder = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[2] = {folder, NULL};
+            do_createfolder(ci, a);
         } else if (strcmp(cmd, "REQ_DELETE") == 0) {
             char* user = strtok_r(NULL, " \n", &sp);
             char* fname = strtok_r(NULL, " \n", &sp);
             (void)user;
             char* a[2] = {fname, NULL};
             do_delete(ci, a);
+        } else if (strcmp(cmd, "REQ_MOVE") == 0) {
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* oldn = strtok_r(NULL, " \n", &sp);
+            char* newn = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[3] = {oldn, newn, NULL};
+            do_move(ci, a);
         } else if (strcmp(cmd, "REQ_LOCATION") == 0) {
             char* user = strtok_r(NULL, " \n", &sp);
             char* fname = strtok_r(NULL, " \n", &sp);
@@ -775,6 +907,58 @@ void* handle_client(void* arg) {
             (void)user;
             char* a[2] = {fname, NULL};
             do_exec(ci, a);
+        } else if (strcmp(cmd, "REQ_REQUESTACCESS") == 0) {
+            // REQ_REQUESTACCESS <user> <file> <R|W>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* typ = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[3] = {fname, typ, NULL};
+            do_requestaccess(ci, a);
+        } else if (strcmp(cmd, "REQ_LISTREQUESTS") == 0) {
+            // REQ_LISTREQUESTS <user> <file>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[2] = {fname, NULL};
+            do_listrequests(ci, a);
+        } else if (strcmp(cmd, "REQ_RESPONDREQUEST") == 0) {
+            // REQ_RESPONDREQUEST <user> <file> <target_user> <approve|deny> <R|W>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* target = strtok_r(NULL, " \n", &sp);
+            char* action = strtok_r(NULL, " \n", &sp);
+            char* typ = strtok_r(NULL, " \n", &sp);
+            (void)user;
+            char* a[5] = {fname, target, action, typ, NULL};
+            do_respondrequest(ci, a);
+        } else if (strcmp(cmd, "REQ_CHECKPOINT") == 0) {
+            // REQ_CHECKPOINT <user> <file> <tag>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* tag = strtok_r(NULL, " \n", &sp);
+            (void)user; char* a[3] = {fname, tag, NULL};
+            do_checkpoint(ci, a);
+        } else if (strcmp(cmd, "REQ_LISTCHECKPOINTS") == 0) {
+            // REQ_LISTCHECKPOINTS <user> <file>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            (void)user; char* a[2] = {fname, NULL};
+            do_listcheckpoints(ci, a);
+        } else if (strcmp(cmd, "REQ_VIEWCHECKPOINT") == 0) {
+            // REQ_VIEWCHECKPOINT <user> <file> <tag>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* tag = strtok_r(NULL, " \n", &sp);
+            (void)user; char* a[3] = {fname, tag, NULL};
+            do_viewcheckpoint(ci, a);
+        } else if (strcmp(cmd, "REQ_REVERTCHECKPOINT") == 0) {
+            // REQ_REVERTCHECKPOINT <user> <file> <tag>
+            char* user = strtok_r(NULL, " \n", &sp);
+            char* fname = strtok_r(NULL, " \n", &sp);
+            char* tag = strtok_r(NULL, " \n", &sp);
+            (void)user; char* a[3] = {fname, tag, NULL};
+            do_revertcheckpoint(ci, a);
         } else {
             send_error(ci->socket_fd, ERR_UNKNOWN_COMMAND, "Unknown command");
         }
@@ -937,7 +1121,12 @@ void do_info(ClientInfo* ci, char** args) {
 
     const char* acc = user_has_write(fm, ci->username) ? "RW" : (user_has_read(fm, ci->username) ? "R" : "-");
     snprintf(line, sizeof(line), "--> Access (you): %s (%s)\n", ci->username, acc); send_line(ci->socket_fd, line);
-    snprintf(line, sizeof(line), "--> Last Accessed: %s\n", fs.atime); send_line(ci->socket_fd, line);
+    if (file_meta_map[mi].last_access_user[0]) {
+        snprintf(line, sizeof(line), "--> Last Accessed: %s by %s\n", fs.atime, file_meta_map[mi].last_access_user);
+    } else {
+        snprintf(line, sizeof(line), "--> Last Accessed: %s\n", fs.atime);
+    }
+    send_line(ci->socket_fd, line);
     send_line(ci->socket_fd, KW_RES_DATA_END "\n");
 
     pthread_mutex_unlock(&file_meta_mutex);
@@ -1004,6 +1193,11 @@ void do_remaccess(ClientInfo* ci, char** args) {
         return;
     }
     // remove from read and write lists
+// Checkpoints
+void do_checkpoint(ClientInfo* ci, char** args);
+void do_listcheckpoints(ClientInfo* ci, char** args);
+void do_viewcheckpoint(ClientInfo* ci, char** args);
+void do_revert(ClientInfo* ci, char** args);
     for (int i = 0; i < fm->read_count; ++i) {
         if (strcmp(fm->read_access_users[i], target) == 0) {
             for (int j = i; j < fm->read_count - 1; ++j)
@@ -1110,10 +1304,11 @@ void do_create(ClientInfo* ci, char** args) {
         // Add to file_meta_map at the SAME index
         strncpy(file_meta_map_names[idx], fname, sizeof(file_meta_map_names[idx])-1);
         file_meta_map_names[idx][sizeof(file_meta_map_names[idx])-1] = '\0';
-        FileMeta* fm = &file_meta_map[idx];
+    FileMeta* fm = &file_meta_map[idx];
         memset(fm, 0, sizeof(*fm));
         strncpy(fm->owner, ci->username, sizeof(fm->owner)-1);
         fm->owner[sizeof(fm->owner)-1] = '\0';
+    fm->last_access_user[0] = '\0';
         file_meta_map_count++;
         
         // Update hashmap mapping name -> idx (same for both arrays)
@@ -1123,6 +1318,175 @@ void do_create(ClientInfo* ci, char** args) {
     pthread_mutex_unlock(&file_map_mutex);
 
     send_line(ci->socket_fd, KW_RES_OK " File Created.\n");
+}
+
+void do_createfolder(ClientInfo* ci, char** args) {
+    if (!args[0]) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Missing folder path"); return; }
+    const char* folder = args[0];
+    // Choose a storage server (round-robin like CREATE)
+    pthread_mutex_lock(&ss_list_mutex);
+    if (ss_count == 0) { pthread_mutex_unlock(&ss_list_mutex); send_error(ci->socket_fd, ERR_NO_SS_AVAILABLE, "No SS"); return; }
+    StorageServerInfo* ss = ss_list[ss_round_robin % ss_count]; ss_round_robin++;
+    pthread_mutex_unlock(&ss_list_mutex);
+    char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_CREATEFOLDER " %s\n", folder);
+    pthread_mutex_lock(&ss->socket_lock);
+    send_line(ss->socket_fd, cmd);
+    char ack[BUF_CMD]; ssize_t n = recv(ss->socket_fd, ack, BUF_CMD, 0);
+    pthread_mutex_unlock(&ss->socket_lock);
+    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_CREATEFOLDER"); return; }
+    ack[n] = '\0';
+    if (strncmp(ack, KW_ACK_CREATEFOLDER, strlen(KW_ACK_CREATEFOLDER)) != 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Bad ACK_CREATEFOLDER"); return; }
+    // Record folder (store path normalized ending with '/')
+    char norm[256]; strncpy(norm, folder, sizeof(norm)-2); norm[sizeof(norm)-2] = '\0';
+    size_t ln = strlen(norm);
+    if (ln == 0 || norm[ln-1] != '/') { norm[ln] = '/'; norm[ln+1] = '\0'; }
+    pthread_mutex_lock(&folder_mutex);
+    int exists = 0;
+    for (int i = 0; i < folder_count; ++i) { if (strcmp(folder_names[i], norm) == 0) { exists = 1; break; } }
+    if (!exists && folder_count < (int)(sizeof(folder_names)/sizeof(folder_names[0]))) {
+        strncpy(folder_names[folder_count], norm, sizeof(folder_names[folder_count])-1); folder_names[folder_count][sizeof(folder_names[folder_count])-1] = '\0';
+        strncpy(folder_owners[folder_count], ci->username, sizeof(folder_owners[folder_count])-1); folder_owners[folder_count][sizeof(folder_owners[folder_count])-1] = '\0';
+        folder_count++;
+    }
+    pthread_mutex_unlock(&folder_mutex);
+    // Persist folders registry immediately
+    save_folders();
+    send_line(ci->socket_fd, KW_RES_OK " Folder created.\n");
+}
+void do_listfolders(ClientInfo* ci, char** args) {
+    const char* flag = (args && args[0]) ? args[0] : "NULL";
+    int all = (strcmp(flag, "-a") == 0 || strcmp(flag, "-al") == 0);
+    int detailed = (strcmp(flag, "-l") == 0 || strcmp(flag, "-al") == 0);
+    pthread_mutex_lock(&folder_mutex);
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+    if (detailed) send_line(ci->socket_fd, "Folder\tOwner\n");
+    for (int i = 0; i < folder_count; ++i) {
+        if (!all && strcmp(folder_owners[i], ci->username) != 0) continue;
+        if (!detailed) {
+            char line[256]; snprintf(line, sizeof(line), "--> %s\n", folder_names[i]); send_line(ci->socket_fd, line);
+        } else {
+            char out[256]; snprintf(out, sizeof(out), "%s\t%s\n", folder_names[i], folder_owners[i]); send_line(ci->socket_fd, out);
+        }
+    }
+    send_line(ci->socket_fd, KW_RES_DATA_END "\n");
+    pthread_mutex_unlock(&folder_mutex);
+}
+
+void do_move(ClientInfo* ci, char** args) {
+    if (!args[0] || !args[1]) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: MOVE <filename> <folder>"); return; }
+    const char* oldn = args[0]; const char* folder = args[1];
+    int idx = hm_get(oldn);
+    if (idx < 0) { send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "Source not found"); return; }
+    // Verify target folder exists in registry
+    char norm[256]; strncpy(norm, folder, sizeof(norm)-2); norm[sizeof(norm)-2] = '\0';
+    size_t ln = strlen(norm); if (ln == 0) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Folder required"); return; }
+    if (norm[ln-1] != '/') { norm[ln] = '/'; norm[ln+1] = '\0'; ln++; }
+    pthread_mutex_lock(&folder_mutex);
+    int folder_found = 0; for (int i = 0; i < folder_count; ++i) { if (strcmp(folder_names[i], norm) == 0) { folder_found = 1; break; } }
+    pthread_mutex_unlock(&folder_mutex);
+    if (!folder_found) { send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "Folder not found"); return; }
+    // Permission: only owner can move
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(oldn);
+    if (mi < 0 || strcmp(file_meta_map[mi].owner, ci->username) != 0) {
+        pthread_mutex_unlock(&file_meta_mutex);
+        send_error(ci->socket_fd, ERR_ACCESS_DENIED, "Only the owner can MOVE");
+        return;
+    }
+    pthread_mutex_unlock(&file_meta_mutex);
+    // Destination path = folder/ + basename(oldn)
+    const char* base = strrchr(oldn, '/'); base = base ? base + 1 : oldn;
+    char newn[300]; snprintf(newn, sizeof(newn), "%s%s", norm, base);
+    // Prevent overwrite
+    if (hm_get(newn) >= 0) { send_error(ci->socket_fd, ERR_FILE_EXISTS, "Destination exists"); return; }
+    StorageServerInfo* ss = file_map[idx].ss;
+    char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_MOVE " %s %s\n", oldn, newn);
+    pthread_mutex_lock(&ss->socket_lock); send_line(ss->socket_fd, cmd);
+    char ack[BUF_CMD]; ssize_t n = recv(ss->socket_fd, ack, BUF_CMD, 0);
+    pthread_mutex_unlock(&ss->socket_lock);
+    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_MOVE"); return; }
+    ack[n] = '\0';
+    if (strncmp(ack, KW_ACK_MOVE, strlen(KW_ACK_MOVE)) != 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Bad ACK_MOVE"); return; }
+    // Parse status token at end
+    char* sp = NULL; char* tok = strtok_r(ack, " \n", &sp); // ACK_MOVE
+    tok = strtok_r(NULL, " \n", &sp); // old
+    tok = strtok_r(NULL, " \n", &sp); // new
+    char* status = strtok_r(NULL, " \n", &sp);
+    if (!status || strcmp(status, "OK") != 0) { send_error(ci->socket_fd, ERR_INTERNAL, "Move failed"); return; }
+    // Update maps & hash with new filename
+    pthread_mutex_lock(&file_map_mutex);
+    strncpy(file_map_names[idx], newn, sizeof(file_map_names[idx])-1); file_map_names[idx][sizeof(file_map_names[idx])-1] = '\0';
+    pthread_mutex_unlock(&file_map_mutex);
+    pthread_mutex_lock(&file_meta_mutex);
+    // Also update meta name parallel array
+    for (int i = 0; i < file_meta_map_count; ++i) {
+        if (strcmp(file_meta_map_names[i], oldn) == 0) {
+            strncpy(file_meta_map_names[i], newn, sizeof(file_meta_map_names[i])-1);
+            file_meta_map_names[i][sizeof(file_meta_map_names[i])-1] = '\0';
+            break;
+        }
+    }
+    pthread_mutex_unlock(&file_meta_mutex);
+    hm_remove(oldn); hm_put(newn, idx);
+    send_line(ci->socket_fd, KW_RES_OK " Moved.\n");
+}
+
+void do_viewfolder(ClientInfo* ci, char** args) {
+    const char* folder = (args && args[0]) ? args[0] : NULL;
+    const char* flag = (args && args[1]) ? args[1] : "NULL";
+    if (!folder) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: REQ_VIEWFOLDER <user> <folder> [flag]"); return; }
+
+    char prefix[256];
+    strncpy(prefix, folder, sizeof(prefix)-1); prefix[sizeof(prefix)-1] = '\0';
+    size_t lp = strlen(prefix);
+    if (lp == 0) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Folder required"); return; }
+    if (prefix[lp-1] != '/') { if (lp + 1 < sizeof(prefix)) { prefix[lp] = '/'; prefix[lp+1] = '\0'; lp++; } }
+
+    typedef struct { char name[100]; StorageServerInfo* ss; int show; char owner[50]; } Entry;
+    Entry list[1000]; int count = 0; int detailed = (strcmp(flag, "-l") == 0 || strcmp(flag, "-al") == 0);
+    int show_all = (strcmp(flag, "-a") == 0 || strcmp(flag, "-al") == 0);
+
+    pthread_mutex_lock(&file_map_mutex);
+    pthread_mutex_lock(&file_meta_mutex);
+    for (int i = 0; i < file_map_count && count < (int)(sizeof(list)/sizeof(list[0])); ++i) {
+        const char* fname = file_map_names[i];
+        if (strncmp(fname, prefix, lp) != 0) continue;
+        // Skip artifacts
+        size_t ln = strlen(fname);
+        if ((ln > 5 && strcmp(fname + ln - 5, ".undo") == 0) || (ln > 4 && strcmp(fname + ln - 4, ".tmp") == 0)) continue;
+        int show = 0;
+        if (show_all) show = 1; else {
+            int mi = meta_index_by_name(fname);
+            if (mi >= 0 && user_has_read(&file_meta_map[mi], ci->username)) show = 1;
+        }
+        if (!show) continue;
+        strncpy(list[count].name, fname, sizeof(list[count].name)-1); list[count].name[sizeof(list[count].name)-1] = '\0';
+        int fi = file_index_by_name(fname);
+        list[count].ss = (fi >= 0) ? file_map[fi].ss : NULL;
+        int mi = meta_index_by_name(fname);
+        if (mi >= 0) { strncpy(list[count].owner, file_meta_map[mi].owner, sizeof(list[count].owner)-1); list[count].owner[sizeof(list[count].owner)-1] = '\0'; }
+        else { list[count].owner[0] = '\0'; }
+        count++;
+    }
+    pthread_mutex_unlock(&file_meta_mutex);
+    pthread_mutex_unlock(&file_map_mutex);
+
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+    if (detailed) send_line(ci->socket_fd, "Filename\tWords\tChars\tLast Access Time\tOwner\n");
+    for (int i = 0; i < count; ++i) {
+        if (!detailed) {
+            char line[256]; snprintf(line, sizeof(line), "--> %s\n", list[i].name); send_line(ci->socket_fd, line);
+        } else {
+            FileStats fs; memset(&fs, 0, sizeof(fs));
+            strncpy(fs.words, "-", sizeof(fs.words)-1); fs.words[sizeof(fs.words)-1] = '\0';
+            strncpy(fs.chars_, "-", sizeof(fs.chars_)-1); fs.chars_[sizeof(fs.chars_)-1] = '\0';
+            strncpy(fs.atime, "-", sizeof(fs.atime)-1); fs.atime[sizeof(fs.atime)-1] = '\0';
+            if (list[i].ss) { pthread_mutex_lock(&list[i].ss->socket_lock); (void)fetch_stats_from_ss(list[i].ss, list[i].name, &fs); pthread_mutex_unlock(&list[i].ss->socket_lock); }
+            char out[256]; snprintf(out, sizeof(out), "%s\t%s\t%s\t%s\t%s\n", list[i].name, fs.words, fs.chars_, fs.atime, list[i].owner[0]?list[i].owner:"-");
+            send_line(ci->socket_fd, out);
+        }
+    }
+    send_line(ci->socket_fd, KW_RES_DATA_END "\n");
 }
 
 void do_delete(ClientInfo* ci, char** args) {
@@ -1226,6 +1590,12 @@ void do_location(ClientInfo* ci, char** args) {
     int allowed = 0;
     if (strcmp(op, "READ") == 0 || strcmp(op, "STREAM") == 0) allowed = user_has_read(&file_meta_map[mi], ci->username);
     else if (strcmp(op, "WRITE") == 0) allowed = user_has_write(&file_meta_map[mi], ci->username);
+
+    // Record last access user for READ/STREAM requests
+    if (allowed && (strcmp(op, "READ") == 0 || strcmp(op, "STREAM") == 0)) {
+        strncpy(file_meta_map[mi].last_access_user, ci->username, sizeof(file_meta_map[mi].last_access_user)-1);
+        file_meta_map[mi].last_access_user[sizeof(file_meta_map[mi].last_access_user)-1] = '\0';
+    }
     pthread_mutex_unlock(&file_meta_mutex);
 
     if (!allowed) { send_error(ci->socket_fd, ERR_ACCESS_DENIED, "Access denied"); return; }
@@ -1323,4 +1693,237 @@ void do_exec(ClientInfo* ci, char** args) {
     remove(tmp);
 
     log_message("EXEC completed");
+}
+
+/* ---------------- Bonus Feature: Access Requests ---------------- */
+static int find_meta_index(const char* fname) { return meta_index_by_name(fname); }
+
+void do_requestaccess(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    const char* typ = args ? args[1] : NULL; // R or W
+    if (!fname || !typ || !(typ[0] == 'R' || typ[0] == 'W')) {
+        send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: REQ_REQUESTACCESS <user> <file> <R|W>");
+        return;
+    }
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = find_meta_index(fname);
+    if (mi < 0) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    FileMeta* fm = &file_meta_map[mi];
+    // Already has access?
+    int already = (typ[0] == 'R') ? user_has_read(fm, ci->username) : user_has_write(fm, ci->username);
+    if (already) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_INVALID_ARGS, "Already has access"); return; }
+    // Check not duplicated
+    for (int i = 0; i < fm->req_count; ++i) {
+        if (strcmp(fm->req_users[i], ci->username) == 0 && fm->req_types[i] == typ[0]) {
+            pthread_mutex_unlock(&file_meta_mutex);
+            send_error(ci->socket_fd, ERR_INVALID_ARGS, "Request already pending");
+            return;
+        }
+    }
+    if (fm->req_count >= 20) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_INTERNAL, "Too many pending requests"); return; }
+    strncpy(fm->req_users[fm->req_count], ci->username, 49); fm->req_users[fm->req_count][49] = '\0';
+    fm->req_types[fm->req_count] = typ[0]; fm->req_count++;
+    pthread_mutex_unlock(&file_meta_mutex);
+
+    // Persist on SS
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname);
+    StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
+    pthread_mutex_unlock(&file_map_mutex);
+    if (ss) {
+        pthread_mutex_lock(&ss->socket_lock);
+        char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_META_REQ_ADD " %s %c %s\n", fname, typ[0], ci->username);
+        send_line(ss->socket_fd, cmd);
+        pthread_mutex_unlock(&ss->socket_lock);
+    }
+    send_line(ci->socket_fd, KW_RES_OK " Request submitted.\n");
+}
+
+void do_listrequests(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    if (!fname) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: REQ_LISTREQUESTS <user> <file>"); return; }
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = find_meta_index(fname);
+    if (mi < 0) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    FileMeta* fm = &file_meta_map[mi];
+    if (strcmp(fm->owner, ci->username) != 0) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_ACCESS_DENIED, "Only owner may view requests"); return; }
+    send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+    for (int i = 0; i < fm->req_count; ++i) {
+        char line[256]; snprintf(line, sizeof(line), "--> %s : %c\n", fm->req_users[i], fm->req_types[i]);
+        send_line(ci->socket_fd, line);
+    }
+    send_line(ci->socket_fd, KW_RES_DATA_END "\n");
+    pthread_mutex_unlock(&file_meta_mutex);
+}
+
+void do_respondrequest(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    const char* target = args ? args[1] : NULL;
+    const char* action = args ? args[2] : NULL; // approve|deny
+    const char* typ = args ? args[3] : NULL; // R|W
+    if (!fname || !target || !action || !typ || !(typ[0] == 'R' || typ[0] == 'W')) {
+        send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: REQ_RESPONDREQUEST <user> <file> <target> <approve|deny> <R|W>");
+        return;
+    }
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = find_meta_index(fname);
+    if (mi < 0) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    FileMeta* fm = &file_meta_map[mi];
+    if (strcmp(fm->owner, ci->username) != 0) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_ACCESS_DENIED, "Only owner may respond"); return; }
+    int req_index = -1;
+    for (int i = 0; i < fm->req_count; ++i) {
+        if (strcmp(fm->req_users[i], target) == 0 && fm->req_types[i] == typ[0]) { req_index = i; break; }
+    }
+    if (req_index < 0) { pthread_mutex_unlock(&file_meta_mutex); send_error(ci->socket_fd, ERR_INVALID_ARGS, "No such pending request"); return; }
+    int approve = (strcmp(action, "approve") == 0);
+    // Remove request first
+    for (int j = req_index; j < fm->req_count - 1; ++j) {
+        strcpy(fm->req_users[j], fm->req_users[j+1]);
+        fm->req_types[j] = fm->req_types[j+1];
+    }
+    fm->req_count--;
+    pthread_mutex_unlock(&file_meta_mutex);
+
+    // Persist removal
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname);
+    StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
+    pthread_mutex_unlock(&file_map_mutex);
+    if (ss) {
+        pthread_mutex_lock(&ss->socket_lock);
+        char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_META_REQ_REM " %s %c %s\n", fname, typ[0], target);
+        send_line(ss->socket_fd, cmd);
+        pthread_mutex_unlock(&ss->socket_lock);
+    }
+
+    if (approve) {
+        // Grant access (adds to R or W list and persists)
+        pthread_mutex_lock(&file_meta_mutex);
+        fm = &file_meta_map[mi];
+        if (typ[0] == 'R') {
+            if (!user_has_read(fm, target) && fm->read_count < 10) { strncpy(fm->read_access_users[fm->read_count], target, 49); fm->read_access_users[fm->read_count][49] = '\0'; fm->read_count++; }
+        } else if (typ[0] == 'W') {
+            if (!user_has_write(fm, target) && fm->write_count < 10) { strncpy(fm->write_access_users[fm->write_count], target, 49); fm->write_access_users[fm->write_count][49] = '\0'; fm->write_count++; }
+        }
+        pthread_mutex_unlock(&file_meta_mutex);
+        if (ss) {
+            pthread_mutex_lock(&ss->socket_lock);
+            char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_META_ADD " %s %c %s\n", fname, typ[0], target);
+            send_line(ss->socket_fd, cmd);
+            pthread_mutex_unlock(&ss->socket_lock);
+        }
+        send_line(ci->socket_fd, KW_RES_OK " Request approved; access granted.\n");
+    } else {
+        send_line(ci->socket_fd, KW_RES_OK " Request denied.\n");
+    }
+}
+
+/* ---------------- Bonus: Checkpoints ---------------- */
+void do_checkpoint(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    const char* tag = args ? args[1] : NULL;
+    if (!fname || !tag) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: CHECKPOINT <file> <tag>"); return; }
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname);
+    StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
+    pthread_mutex_unlock(&file_map_mutex);
+    if (!ss) { send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname);
+    int allowed = (mi >= 0) ? user_has_write(&file_meta_map[mi], ci->username) : 0; // require write permission to checkpoint
+    pthread_mutex_unlock(&file_meta_mutex);
+    if (!allowed) { send_error(ci->socket_fd, ERR_ACCESS_DENIED, "No write access"); return; }
+    pthread_mutex_lock(&ss->socket_lock);
+    char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_CHECKPOINT " %s %s\n", fname, tag);
+    if (send_line(ss->socket_fd, cmd) < 0) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Failed to contact Storage Server"); return; }
+    char ack[BUF_CMD]; ssize_t n = recv(ss->socket_fd, ack, sizeof(ack)-1, 0);
+    pthread_mutex_unlock(&ss->socket_lock);
+    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_CHECKPOINT"); return; }
+    ack[n] = '\0';
+    if (strncmp(ack, KW_ACK_CHECKPOINT, strlen(KW_ACK_CHECKPOINT)) != 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Bad ACK_CHECKPOINT"); return; }
+    // Forward simplified result to client
+    if (strstr(ack, " OK")) send_line(ci->socket_fd, KW_RES_OK " Checkpoint created.\n"); else send_error(ci->socket_fd, ERR_INVALID_ARGS, "Checkpoint failed or exists");
+}
+
+void do_listcheckpoints(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL;
+    if (!fname) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: LISTCHECKPOINTS <file>"); return; }
+    pthread_mutex_lock(&file_map_mutex);
+    int fi = file_index_by_name(fname); StorageServerInfo* ss = (fi >= 0)?file_map[fi].ss:NULL;
+    pthread_mutex_unlock(&file_map_mutex);
+    if (!ss) { send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    pthread_mutex_lock(&file_meta_mutex);
+    int mi = meta_index_by_name(fname); int allowed = (mi>=0)?user_has_read(&file_meta_map[mi], ci->username):0;
+    pthread_mutex_unlock(&file_meta_mutex);
+    if (!allowed) { send_error(ci->socket_fd, ERR_ACCESS_DENIED, "Access denied"); return; }
+    pthread_mutex_lock(&ss->socket_lock);
+    char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_LISTCHECKPOINTS " %s\n", fname);
+    if (send_line(ss->socket_fd, cmd) < 0) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Failed to contact Storage Server"); return; }
+    // Stream response until RES_DATA_END
+    char buf[BUF_DATA+1];
+    int started = 0;
+    while (1) {
+        ssize_t n = recv(ss->socket_fd, buf, BUF_DATA, 0);
+        if (n <= 0) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Disconnected"); return; }
+        buf[n] = '\0';
+        if (!started) { if (strncmp(buf, KW_RES_DATA_START, strlen(KW_RES_DATA_START)) == 0) { send_line(ci->socket_fd, KW_RES_DATA_START "\n"); started = 1; }
+            else { // unexpected
+                pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Malformed checkpoint list"); return; }
+            char* after = strstr(buf, "\n"); if (after) { after++; if (*after) { char* end = strstr(after, KW_RES_DATA_END); if (end) { *end='\0'; send_line(ci->socket_fd, after); send_line(ci->socket_fd, KW_RES_DATA_END "\n"); pthread_mutex_unlock(&ss->socket_lock); return; } else send_line(ci->socket_fd, after); }
+            continue; }
+        }
+        char* end = strstr(buf, KW_RES_DATA_END);
+        if (end) { *end='\0'; if (*buf) send_line(ci->socket_fd, buf); send_line(ci->socket_fd, KW_RES_DATA_END "\n"); pthread_mutex_unlock(&ss->socket_lock); return; }
+        if (*buf) send_line(ci->socket_fd, buf);
+    }
+}
+
+void do_viewcheckpoint(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL; const char* tag = args ? args[1] : NULL;
+    if (!fname || !tag) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: VIEWCHECKPOINT <file> <tag>"); return; }
+    pthread_mutex_lock(&file_map_mutex); int fi = file_index_by_name(fname); StorageServerInfo* ss = (fi>=0)?file_map[fi].ss:NULL; pthread_mutex_unlock(&file_map_mutex);
+    if (!ss) { send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    pthread_mutex_lock(&file_meta_mutex); int mi = meta_index_by_name(fname); int allowed = (mi>=0)?user_has_read(&file_meta_map[mi], ci->username):0; pthread_mutex_unlock(&file_meta_mutex);
+    if (!allowed) { send_error(ci->socket_fd, ERR_ACCESS_DENIED, "Access denied"); return; }
+    pthread_mutex_lock(&ss->socket_lock);
+    char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_VIEWCHECKPOINT " %s %s\n", fname, tag);
+    if (send_line(ss->socket_fd, cmd) < 0) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Failed to contact Storage Server"); return; }
+    // Relay data frame
+    char buf[BUF_DATA+1]; int started=0;
+    while (1) {
+        ssize_t n = recv(ss->socket_fd, buf, BUF_DATA, 0);
+        if (n <= 0) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Disconnected"); return; }
+        buf[n]='\0';
+    if (strncmp(buf, KW_RES_ERROR, strlen(KW_RES_ERROR)) == 0) { pthread_mutex_unlock(&ss->socket_lock); send_line(ci->socket_fd, buf); return; }
+        if (!started) {
+            char* p = strstr(buf, KW_RES_DATA_START);
+            if (!p) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Malformed checkpoint view"); return; }
+            send_line(ci->socket_fd, KW_RES_DATA_START "\n");
+            p += strlen(KW_RES_DATA_START);
+            if (*p=='\n') p++;
+            char* end = strstr(p, KW_RES_DATA_END);
+            if (end) { *end='\0'; if (*p) send_line(ci->socket_fd, p); send_line(ci->socket_fd, KW_RES_DATA_END "\n"); pthread_mutex_unlock(&ss->socket_lock); return; }
+            if (*p) send_line(ci->socket_fd, p);
+            started=1; continue;
+        }
+        char* end = strstr(buf, KW_RES_DATA_END);
+        if (end) { *end='\0'; if (*buf) send_line(ci->socket_fd, buf); send_line(ci->socket_fd, KW_RES_DATA_END "\n"); pthread_mutex_unlock(&ss->socket_lock); return; }
+        if (*buf) send_line(ci->socket_fd, buf);
+    }
+}
+
+void do_revertcheckpoint(ClientInfo* ci, char** args) {
+    const char* fname = args ? args[0] : NULL; const char* tag = args ? args[1] : NULL;
+    if (!fname || !tag) { send_error(ci->socket_fd, ERR_INVALID_ARGS, "Usage: REVERTCHECKPOINT <file> <tag>"); return; }
+    pthread_mutex_lock(&file_map_mutex); int fi = file_index_by_name(fname); StorageServerInfo* ss = (fi>=0)?file_map[fi].ss:NULL; pthread_mutex_unlock(&file_map_mutex);
+    if (!ss) { send_error(ci->socket_fd, ERR_FILE_NOT_FOUND, "File not found"); return; }
+    pthread_mutex_lock(&file_meta_mutex); int mi = meta_index_by_name(fname); int allowed = (mi>=0)?user_has_write(&file_meta_map[mi], ci->username):0; pthread_mutex_unlock(&file_meta_mutex);
+    if (!allowed) { send_error(ci->socket_fd, ERR_ACCESS_DENIED, "No write access"); return; }
+    pthread_mutex_lock(&ss->socket_lock);
+    char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_REVERT " %s %s\n", fname, tag);
+    if (send_line(ss->socket_fd, cmd) < 0) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Failed to contact Storage Server"); return; }
+    char ack[BUF_CMD]; ssize_t n = recv(ss->socket_fd, ack, sizeof(ack)-1, 0); pthread_mutex_unlock(&ss->socket_lock);
+    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_REVERT"); return; }
+    ack[n]='\0'; if (strncmp(ack, KW_ACK_REVERT, strlen(KW_ACK_REVERT))!=0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Bad ACK_REVERT"); return; }
+    if (strstr(ack, " OK")) send_line(ci->socket_fd, KW_RES_OK " Reverted to checkpoint.\n"); else send_error(ci->socket_fd, ERR_INVALID_ARGS, "Checkpoint revert failed");
 }

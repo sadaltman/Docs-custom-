@@ -36,8 +36,21 @@ void handle_exec(int ns_socket_fd, char* username, char** args);
 
 void handle_create(int ns_socket_fd, char* username, char** args);
 void handle_delete(int ns_socket_fd, char* username, char** args);
+void handle_createfolder(int ns_socket_fd, char* username, char** args);
+void handle_move(int ns_socket_fd, char* username, char** args);
+void handle_viewfolder(int ns_socket_fd, char* username, char** args);
+void handle_listfolders(int ns_socket_fd, char* username, char** args);
 void handle_addaccess(int ns_socket_fd, char* username, char** args);
 void handle_remaccess(int ns_socket_fd, char* username, char** args);
+// Bonus: Access Requests
+void handle_requestaccess(int ns_socket_fd, char* username, char** args);
+void handle_listrequests(int ns_socket_fd, char* username, char** args);
+void handle_respondrequest(int ns_socket_fd, char* username, char** args);
+// Bonus: Checkpoints
+void handle_checkpoint(int ns_socket_fd, char* username, char** args);
+void handle_listcheckpoints(int ns_socket_fd, char* username, char** args);
+void handle_viewcheckpoint(int ns_socket_fd, char* username, char** args);
+void handle_revertcheckpoint(int ns_socket_fd, char* username, char** args);
 
 void handle_read(int ns_socket_fd, char* username, char** args);
 void handle_stream(int ns_socket_fd, char* username, char** args);
@@ -337,6 +350,38 @@ void handle_remaccess(int ns_socket_fd, char* username, char** args) {
     recv_one_response(ns_socket_fd);
 }
 
+void handle_requestaccess(int ns_socket_fd, char* username, char** args) {
+    // REQUESTACCESS <filename> <R|W>
+    if (!args[0] || !args[1]) {
+        fprintf(stderr, "Usage: REQUESTACCESS <filename> <R|W>\n");
+        return;
+    }
+    char typ = args[1][0];
+    if (!(typ == 'R' || typ == 'W')) { fprintf(stderr, "ERROR: type must be R or W\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_REQUESTACCESS %s %s %c\n", username, args[0], typ);
+    if (send_line(ns_socket_fd, req) < 0) { fprintf(stderr, "ERROR: Failed to send REQ_REQUESTACCESS.\n"); return; }
+    recv_one_response(ns_socket_fd);
+}
+
+void handle_listrequests(int ns_socket_fd, char* username, char** args) {
+    if (!args[0]) { fprintf(stderr, "Usage: LISTREQUESTS <filename>\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_LISTREQUESTS %s %s\n", username, args[0]);
+    if (send_line(ns_socket_fd, req) < 0) { fprintf(stderr, "ERROR: Failed to send REQ_LISTREQUESTS.\n"); return; }
+    print_until_end_marker_initial(ns_socket_fd);
+}
+
+void handle_respondrequest(int ns_socket_fd, char* username, char** args) {
+    // RESPONDREQUEST <filename> <user> <approve|deny> <R|W>
+    if (!args[0] || !args[1] || !args[2] || !args[3]) {
+        fprintf(stderr, "Usage: RESPONDREQUEST <filename> <user> <approve|deny> <R|W>\n");
+        return;
+    }
+    char typ = args[3][0]; if (!(typ == 'R' || typ == 'W')) { fprintf(stderr, "ERROR: type must be R or W\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_RESPONDREQUEST %s %s %s %s %c\n", username, args[0], args[1], args[2], typ);
+    if (send_line(ns_socket_fd, req) < 0) { fprintf(stderr, "ERROR: Failed to send REQ_RESPONDREQUEST.\n"); return; }
+    recv_one_response(ns_socket_fd);
+}
+
 void handle_read(int ns_socket_fd, char* username, char** args) {
     if (!args[0]) {
         fprintf(stderr, "Usage: READ <filename>\n");
@@ -522,6 +567,14 @@ void handle_command(int ns_socket_fd, char* username, char* command, char** args
         handle_create(ns_socket_fd, username, args);
     } else if (strcmp(command, "DELETE") == 0) {
         handle_delete(ns_socket_fd, username, args);
+    } else if (strcmp(command, "CREATEFOLDER") == 0) {
+        handle_createfolder(ns_socket_fd, username, args);
+    } else if (strcmp(command, "MOVE") == 0) {
+        handle_move(ns_socket_fd, username, args);
+    } else if (strcmp(command, "VIEWFOLDER") == 0) {
+        handle_viewfolder(ns_socket_fd, username, args);
+    } else if (strcmp(command, "LISTFOLDERS") == 0) {
+        handle_listfolders(ns_socket_fd, username, args);
     } else if (strcmp(command, "INFO") == 0) {
         handle_info(ns_socket_fd, username, args);
     } else if (strcmp(command, "ADDACCESS") == 0) {
@@ -530,6 +583,14 @@ void handle_command(int ns_socket_fd, char* username, char* command, char** args
         handle_remaccess(ns_socket_fd, username, args);
     } else if (strcmp(command, "EXEC") == 0) {
         handle_exec(ns_socket_fd, username, args);
+    } else if (strcmp(command, "CHECKPOINT") == 0) {
+        handle_checkpoint(ns_socket_fd, username, args);
+    } else if (strcmp(command, "LISTCHECKPOINTS") == 0) {
+        handle_listcheckpoints(ns_socket_fd, username, args);
+    } else if (strcmp(command, "VIEWCHECKPOINT") == 0) {
+        handle_viewcheckpoint(ns_socket_fd, username, args);
+    } else if (strcmp(command, "REVERT") == 0) { // reusing name but maps to REVERTCHECKPOINT
+        handle_revertcheckpoint(ns_socket_fd, username, args);
     } else if (strcmp(command, "READ") == 0) {
         handle_read(ns_socket_fd, username, args);
     } else if (strcmp(command, "WRITE") == 0) {
@@ -538,11 +599,80 @@ void handle_command(int ns_socket_fd, char* username, char* command, char** args
         handle_stream(ns_socket_fd, username, args);
     } else if (strcmp(command, "UNDO") == 0) {
         handle_undo(ns_socket_fd, username, args);
+    } else if (strcmp(command, "REQUESTACCESS") == 0) {
+        handle_requestaccess(ns_socket_fd, username, args);
+    } else if (strcmp(command, "LISTREQUESTS") == 0) {
+        handle_listrequests(ns_socket_fd, username, args);
+    } else if (strcmp(command, "RESPONDREQUEST") == 0) {
+        handle_respondrequest(ns_socket_fd, username, args);
     } else {
         fprintf(stderr, "ERROR: Unknown command '%s'\n", command);
     }
 }
 
+void handle_createfolder(int ns_socket_fd, char* username, char** args) {
+    if (!args[0]) { fprintf(stderr, "Usage: CREATEFOLDER <path>\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_CREATEFOLDER %s %s\n", username, args[0]);
+    send_line(ns_socket_fd, req);
+    recv_one_response(ns_socket_fd);
+}
+
+void handle_move(int ns_socket_fd, char* username, char** args) {
+    if (!args[0] || !args[1]) { fprintf(stderr, "Usage: MOVE <filename> <folder>\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_MOVE %s %s %s\n", username, args[0], args[1]);
+    send_line(ns_socket_fd, req);
+    recv_one_response(ns_socket_fd);
+}
+
+void handle_viewfolder(int ns_socket_fd, char* username, char** args) {
+    if (!args[0]) { fprintf(stderr, "Usage: VIEWFOLDER <folder> [-l|-a|-al]\n"); return; }
+    const char* folder = args[0];
+    const char* flag = args[1] ? args[1] : "NULL";
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_VIEWFOLDER %s %s %s\n", username, folder, flag);
+    if (send_line(ns_socket_fd, req) < 0) {
+        fprintf(stderr, "ERROR: Failed to send REQ_VIEWFOLDER.\n");
+        return;
+    }
+    print_until_end_marker_initial(ns_socket_fd);
+}
+
+void handle_listfolders(int ns_socket_fd, char* username, char** args) {
+    const char* flag = args[0] ? args[0] : "NULL"; // allow -a or -l later
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_LISTFOLDERS %s %s\n", username, flag);
+    if (send_line(ns_socket_fd, req) < 0) {
+        fprintf(stderr, "ERROR: Failed to send REQ_LISTFOLDERS.\n");
+        return;
+    }
+    print_until_end_marker_initial(ns_socket_fd);
+}
+
+void handle_checkpoint(int ns_socket_fd, char* username, char** args) {
+    if (!args[0] || !args[1]) { fprintf(stderr, "Usage: CHECKPOINT <filename> <tag>\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_CHECKPOINT %s %s %s\n", username, args[0], args[1]);
+    if (send_line(ns_socket_fd, req) < 0) { fprintf(stderr, "ERROR: Failed to send REQ_CHECKPOINT.\n"); return; }
+    recv_one_response(ns_socket_fd);
+}
+
+void handle_listcheckpoints(int ns_socket_fd, char* username, char** args) {
+    if (!args[0]) { fprintf(stderr, "Usage: LISTCHECKPOINTS <filename>\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_LISTCHECKPOINTS %s %s\n", username, args[0]);
+    if (send_line(ns_socket_fd, req) < 0) { fprintf(stderr, "ERROR: Failed to send REQ_LISTCHECKPOINTS.\n"); return; }
+    print_until_end_marker_initial(ns_socket_fd);
+}
+
+void handle_viewcheckpoint(int ns_socket_fd, char* username, char** args) {
+    if (!args[0] || !args[1]) { fprintf(stderr, "Usage: VIEWCHECKPOINT <filename> <tag>\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_VIEWCHECKPOINT %s %s %s\n", username, args[0], args[1]);
+    if (send_line(ns_socket_fd, req) < 0) { fprintf(stderr, "ERROR: Failed to send REQ_VIEWCHECKPOINT.\n"); return; }
+    print_until_end_marker_initial(ns_socket_fd);
+}
+
+void handle_revertcheckpoint(int ns_socket_fd, char* username, char** args) {
+    if (!args[0] || !args[1]) { fprintf(stderr, "Usage: REVERT <filename> <tag>\n"); return; }
+    char req[BUF_CMD]; snprintf(req, sizeof(req), "REQ_REVERTCHECKPOINT %s %s %s\n", username, args[0], args[1]);
+    if (send_line(ns_socket_fd, req) < 0) { fprintf(stderr, "ERROR: Failed to send REQ_REVERTCHECKPOINT.\n"); return; }
+    recv_one_response(ns_socket_fd);
+}
 /* Parse command line with quote support (both " and ') */
 static int parse_command_line(char* line, char** command, char* args[10]) {
     char* p = line;

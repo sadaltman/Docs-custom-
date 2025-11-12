@@ -32,10 +32,23 @@
 #define KW_ACK_REGISTER "ACK_REGISTER"
 #define KW_ACK_CREATE "ACK_CREATE"
 #define KW_ACK_DELETE "ACK_DELETE"
+#define KW_ACK_CREATEFOLDER "ACK_CREATEFOLDER"
+#define KW_ACK_MOVE "ACK_MOVE"
+#define KW_ACK_CHECKPOINT "ACK_CHECKPOINT"
+#define KW_ACK_REVERT "ACK_REVERT"
 #define KW_CMD_CREATE "CMD_CREATE"
 #define KW_CMD_DELETE "CMD_DELETE"
+#define KW_CMD_CREATEFOLDER "CMD_CREATEFOLDER"
+#define KW_CMD_MOVE "CMD_MOVE"
+#define KW_CMD_CHECKPOINT "CMD_CHECKPOINT"
+#define KW_CMD_REVERT "CMD_REVERT"
+#define KW_CMD_VIEWCHECKPOINT "CMD_VIEWCHECKPOINT"
+#define KW_CMD_LISTCHECKPOINTS "CMD_LISTCHECKPOINTS"
 #define KW_CMD_META_ADD "CMD_META_ADD"
 #define KW_CMD_META_REM "CMD_META_REM"
+// Access request persistence from NS
+#define KW_CMD_META_REQ_ADD "CMD_META_REQ_ADD"
+#define KW_CMD_META_REQ_REM "CMD_META_REQ_REM"
 
 typedef struct {
     char filename[100];
@@ -45,14 +58,25 @@ typedef struct {
 static SentenceLock g_active_locks[100];
 static int g_active_lock_count = 0;
 static pthread_mutex_t g_lock_list_mutex = PTHREAD_MUTEX_INITIALIZER;
+// Helper: check if a sentence of a file is currently locked
+static int is_locked(const char* filename, int sentence_num) {
+    for (int i = 0; i < g_active_lock_count; ++i) {
+        if (strcmp(g_active_locks[i].filename, filename) == 0 &&
+            g_active_locks[i].sentence_num == sentence_num) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 // Session-scoped write context to keep a locked sentence stable during a write session
 typedef struct {
     char filename[100];
     int sentence_num;
     char* pre;   // text before the locked sentence
-    char* cur;   // locked sentence text (treated as a single chunk during session)
-    char* post;  // text after the locked sentence
+    char* cur;   // locked sentence text (active sentence within the session)
+    char* post_orig;  // original text after the locked sentence (snapshot at lock)
+    char* post_extra; // additional sentences created from the locked sentence during the session
     char* cur_orig; // original sentence snapshot at lock time for rebasing on release
     char user[50]; // locker username for permission revalidation on release
 } WriteSession;
@@ -77,6 +101,8 @@ static void log_message(char* message);
 static void build_path(char* buffer, size_t buf_size, const char* dir, const char* file);
 static int copy_file(const char* src_path, const char* dest_path);
 static int ensure_dirs(void);
+static int ensure_parent_dirs(const char* base_dir, const char* rel_path);
+static void register_files_recursive(int sockfd, const char* base_dir, const char* rel_prefix);
 
 static int connect_and_register_to_ns(const char* ns_ip, int ns_port);
 static void* ns_listener_thread(void* arg);
@@ -85,10 +111,16 @@ static void* handle_client_request(void* arg);
 /* File operations */
 static void do_create(const char* filename, const char* owner);
 static void do_delete(const char* filename);
+static void do_createfolder(const char* folderpath);
+static void do_move(const char* oldname, const char* newname);
 static void do_read(int client_socket_fd, const char* filename);
 static void do_read_for_ns(const char* filename);
 static void do_stream(int client_socket_fd, const char* filename);
 static void do_undo(int client_socket_fd, const char* filename);
+static void do_checkpoint(const char* filename, const char* tag);
+static void do_viewcheckpoint(const char* filename, const char* tag);
+static void do_listcheckpoints(const char* filename);
+static void do_revertcheckpoint(const char* filename, const char* tag);
 
 /* Write flow */
 static int do_write_lock(int client_socket_fd, const char* filename, int sentence_num, const char* user);
@@ -109,12 +141,16 @@ static void build_meta_path(char* meta_path, size_t meta_path_size, const char* 
 static void format_time(time_t t, char* out, size_t out_sz);
 static int meta_load(const char* filename, char* owner_out, size_t owner_out_sz,
                      char read_users[][50], int* read_count,
-                     char write_users[][50], int* write_count);
+                     char write_users[][50], int* write_count,
+                     char req_users[][50], char req_types[], int* req_count);
 static int meta_write(const char* filename, const char* owner,
                       char read_users[][50], int read_count,
-                      char write_users[][50], int write_count);
+                      char write_users[][50], int write_count,
+                      char req_users[][50], char req_types[], int req_count);
 static int meta_add_user(const char* filename, char type, const char* user);
 static int meta_remove_user(const char* filename, char type, const char* user);
+static int meta_add_request(const char* filename, char type, const char* user);
+static int meta_remove_request(const char* filename, char type, const char* user);
 
 static int send_all(int fd, const char* buf, size_t len) {
     size_t total = 0;
@@ -208,6 +244,56 @@ static int ensure_dirs(void) {
     return 0;
 }
 
+static int ensure_parent_dirs(const char* base_dir, const char* rel_path) {
+    if (!rel_path || !*rel_path) return 0;
+    char path[1024];
+    build_path(path, sizeof(path), base_dir, rel_path);
+    // Iterate through path and create each intermediate directory
+    for (size_t i = 0; i < strlen(path); ++i) {
+        if (path[i] == '/') {
+            path[i] = '\0';
+            mkdir(path, 0755);
+            path[i] = '/';
+        }
+    }
+    return 0;
+}
+
+static void register_files_recursive(int sockfd, const char* base_dir, const char* rel_prefix) {
+    char dirpath[1024];
+    build_path(dirpath, sizeof(dirpath), base_dir, rel_prefix);
+    DIR* d = opendir(dirpath);
+    if (!d) return;
+    struct dirent* de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        char rel[1024];
+        if (rel_prefix[0]) snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, de->d_name);
+        else snprintf(rel, sizeof(rel), "%s", de->d_name);
+        // If directory, recurse
+        char fullpath[1024]; build_path(fullpath, sizeof(fullpath), base_dir, rel);
+        struct stat st; if (stat(fullpath, &st) == 0 && S_ISDIR(st.st_mode)) {
+            register_files_recursive(sockfd, base_dir, rel);
+            continue;
+        }
+        // Skip artifacts
+        size_t ln = strlen(rel);
+        if ((ln > 5 && strcmp(rel + ln - 5, ".undo") == 0) || (ln > 4 && strcmp(rel + ln - 4, ".tmp") == 0)) continue;
+        // Metadata
+        char owner[64] = {0}; char rusers[10][50]; int rcount=0; char wusrs[10][50]; int wcount=0; char qusers[20][50]; char qtypes[20]; int qcount=0;
+        meta_load(rel, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount, qusers, qtypes, &qcount);
+        char msg[BUF_CMD]; int off = snprintf(msg, sizeof(msg), KW_REGISTER_SS_FILE " %s OWNER %s R %d", rel, owner[0]?owner:"", rcount);
+        for (int i=0;i<rcount && off < (int)sizeof(msg)-2;++i) off += snprintf(msg+off, sizeof(msg)-(size_t)off, " %s", rusers[i]);
+        off += snprintf(msg+off, sizeof(msg)-(size_t)off, " W %d", wcount);
+        for (int i=0;i<wcount && off < (int)sizeof(msg)-2;++i) off += snprintf(msg+off, sizeof(msg)-(size_t)off, " %s", wusrs[i]);
+        off += snprintf(msg+off, sizeof(msg)-(size_t)off, " Q %d", qcount);
+        for (int i=0;i<qcount && off < (int)sizeof(msg)-4;++i) off += snprintf(msg+off, sizeof(msg)-(size_t)off, " %s:%c", qusers[i], qtypes[i]);
+        off += snprintf(msg+off, sizeof(msg)-(size_t)off, "\n");
+        send_line(sockfd, msg);
+    }
+    closedir(d);
+}
+
 /* ---------- Metadata (.meta) helpers ---------- */
 static void build_meta_path(char* meta_path, size_t meta_path_size, const char* filename) {
     char meta_dir[512];
@@ -223,9 +309,10 @@ static void format_time(time_t t, char* out, size_t out_sz) {
 
 static int meta_load(const char* filename, char* owner_out, size_t owner_out_sz,
                      char read_users[][50], int* read_count,
-                     char write_users[][50], int* write_count) {
+                     char write_users[][50], int* write_count,
+                     char req_users[][50], char req_types[], int* req_count) {
     if (owner_out && owner_out_sz) owner_out[0] = '\0';
-    if (read_count) *read_count = 0; if (write_count) *write_count = 0;
+    if (read_count) *read_count = 0; if (write_count) *write_count = 0; if (req_count) *req_count = 0;
 
     char meta_path[1024];
     build_meta_path(meta_path, sizeof(meta_path), filename);
@@ -250,6 +337,18 @@ static int meta_load(const char* filename, char* owner_out, size_t owner_out_sz,
                 write_users[*write_count][49] = '\0';
                 (*write_count)++;
             }
+        } else if (strncmp(line, "request=", 8) == 0) {
+            char* v = line + 8; size_t n = strcspn(v, "\r\n"); v[n] = '\0';
+            if (req_users && req_types && req_count && *req_count < 20) {
+                char* colon = strrchr(v, ':');
+                if (colon && colon[1]) {
+                    *colon = '\0';
+                    strncpy(req_users[*req_count], v, 49);
+                    req_users[*req_count][49] = '\0';
+                    req_types[*req_count] = colon[1];
+                    (*req_count)++;
+                }
+            }
         }
     }
     fclose(m);
@@ -258,7 +357,8 @@ static int meta_load(const char* filename, char* owner_out, size_t owner_out_sz,
 
 static int meta_write(const char* filename, const char* owner,
                       char read_users[][50], int read_count,
-                      char write_users[][50], int write_count) {
+                      char write_users[][50], int write_count,
+                      char req_users[][50], char req_types[], int req_count) {
     char meta_path[1024];
     build_meta_path(meta_path, sizeof(meta_path), filename);
     FILE* m = fopen(meta_path, "w");
@@ -267,6 +367,7 @@ static int meta_write(const char* filename, const char* owner,
     else fprintf(m, "owner=\n");
     for (int i = 0; i < read_count; ++i) fprintf(m, "read=%s\n", read_users[i]);
     for (int i = 0; i < write_count; ++i) fprintf(m, "write=%s\n", write_users[i]);
+    for (int i = 0; i < req_count; ++i) fprintf(m, "request=%s:%c\n", req_users[i], req_types[i]);
     fclose(m);
     return 0;
 }
@@ -275,7 +376,8 @@ static int meta_add_user(const char* filename, char type, const char* user) {
     char owner[64] = {0};
     char rusers[10][50]; int rcount = 0;
     char wusrs[10][50]; int wcount = 0;
-    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount);
+    char qusers[20][50]; char qtypes[20]; int qcount = 0;
+    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount, qusers, qtypes, &qcount);
     if (type == 'R') {
         if (rcount >= 10) return -1;
         for (int i = 0; i < rcount; ++i) if (strcmp(rusers[i], user) == 0) return 0;
@@ -289,14 +391,15 @@ static int meta_add_user(const char* filename, char type, const char* user) {
     } else {
         return -1;
     }
-    return meta_write(filename, owner, rusers, rcount, wusrs, wcount);
+    return meta_write(filename, owner, rusers, rcount, wusrs, wcount, qusers, qtypes, qcount);
 }
 
 static int meta_remove_user(const char* filename, char type, const char* user) {
     char owner[64] = {0};
     char rusers[10][50]; int rcount = 0;
     char wusrs[10][50]; int wcount = 0;
-    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount);
+    char qusers[20][50]; char qtypes[20]; int qcount = 0;
+    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount, qusers, qtypes, &qcount);
     if (type == 'R') {
         int j = 0; for (int i = 0; i < rcount; ++i) if (strcmp(rusers[i], user) != 0) { if (j != i) strcpy(rusers[j], rusers[i]); j++; }
         rcount = j;
@@ -306,7 +409,35 @@ static int meta_remove_user(const char* filename, char type, const char* user) {
     } else {
         return -1;
     }
-    return meta_write(filename, owner, rusers, rcount, wusrs, wcount);
+    return meta_write(filename, owner, rusers, rcount, wusrs, wcount, qusers, qtypes, qcount);
+}
+
+static int meta_add_request(const char* filename, char type, const char* user) {
+    char owner[64] = {0};
+    char rusers[10][50]; int rcount = 0;
+    char wusrs[10][50]; int wcount = 0;
+    char qusers[20][50]; char qtypes[20]; int qcount = 0;
+    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount, qusers, qtypes, &qcount);
+    if (qcount >= 20) return -1;
+    for (int i = 0; i < qcount; ++i) if (strcmp(qusers[i], user) == 0 && qtypes[i] == type) return 0;
+    strncpy(qusers[qcount], user, 49); qusers[qcount][49] = '\0'; qtypes[qcount] = type; qcount++;
+    return meta_write(filename, owner, rusers, rcount, wusrs, wcount, qusers, qtypes, qcount);
+}
+
+static int meta_remove_request(const char* filename, char type, const char* user) {
+    char owner[64] = {0};
+    char rusers[10][50]; int rcount = 0;
+    char wusrs[10][50]; int wcount = 0;
+    char qusers[20][50]; char qtypes[20]; int qcount = 0;
+    meta_load(filename, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount, qusers, qtypes, &qcount);
+    int j = 0; for (int i = 0; i < qcount; ++i) {
+        if (!(strcmp(qusers[i], user) == 0 && qtypes[i] == type)) {
+            if (j != i) { strcpy(qusers[j], qusers[i]); qtypes[j] = qtypes[i]; }
+            j++;
+        }
+    }
+    qcount = j;
+    return meta_write(filename, owner, rusers, rcount, wusrs, wcount, qusers, qtypes, qcount);
 }
 
 static int connect_and_register_to_ns(const char* ns_ip, int ns_port) {
@@ -333,33 +464,10 @@ static int connect_and_register_to_ns(const char* ns_ip, int ns_port) {
         return -1;
     }
 
-    // Scan files dir and register existing files (with metadata)
+    // Scan files dir recursively and register existing files (with metadata)
     char files_dir[512];
     build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
-    DIR* d = opendir(files_dir);
-    if (d) {
-        struct dirent* de;
-        while ((de = readdir(d)) != NULL) {
-            if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
-            size_t ln = strlen(de->d_name);
-            if ((ln > 5 && strcmp(de->d_name + ln - 5, ".undo") == 0) ||
-                (ln > 4 && strcmp(de->d_name + ln - 4, ".tmp") == 0)) {
-                continue; // skip undo/temp artifacts from registration
-            }
-            char owner[64] = {0};
-            char rusers[10][50]; int rcount = 0;
-            char wusrs[10][50]; int wcount = 0;
-            meta_load(de->d_name, owner, sizeof(owner), rusers, &rcount, wusrs, &wcount);
-            char msg[BUF_CMD];
-            int off = snprintf(msg, sizeof(msg), KW_REGISTER_SS_FILE " %s OWNER %s R %d", de->d_name, owner[0] ? owner : "", rcount);
-            for (int i = 0; i < rcount && off < (int)sizeof(msg)-2; ++i) off += snprintf(msg + off, sizeof(msg) - (size_t)off, " %s", rusers[i]);
-            off += snprintf(msg + off, sizeof(msg) - (size_t)off, " W %d", wcount);
-            for (int i = 0; i < wcount && off < (int)sizeof(msg)-2; ++i) off += snprintf(msg + off, sizeof(msg) - (size_t)off, " %s", wusrs[i]);
-            off += snprintf(msg + off, sizeof(msg) - (size_t)off, "\n");
-            send_line(sockfd, msg);
-        }
-        closedir(d);
-    }
+    register_files_recursive(sockfd, files_dir, "");
     send_line(sockfd, KW_REGISTER_SS_DONE "\n");
     log_message("Storage Server registered with Name Server.");
     return 0;
@@ -414,6 +522,13 @@ static void* ns_listener_thread(void* arg) {
             } else if (strcmp(cmd, KW_CMD_DELETE) == 0) {
                 char* fname = strtok_r(NULL, " \n", &sp);
                 if (fname) do_delete(fname);
+            } else if (strcmp(cmd, KW_CMD_CREATEFOLDER) == 0) {
+                char* folder = strtok_r(NULL, " \n", &sp);
+                if (folder) do_createfolder(folder);
+            } else if (strcmp(cmd, KW_CMD_MOVE) == 0) {
+                char* oldn = strtok_r(NULL, " \n", &sp);
+                char* newn = strtok_r(NULL, " \n", &sp);
+                if (oldn && newn) do_move(oldn, newn);
             } else if (strcmp(cmd, KW_CMD_META_ADD) == 0) {
                 char* fname = strtok_r(NULL, " \n", &sp);
                 char* typ = strtok_r(NULL, " \n", &sp);
@@ -477,6 +592,31 @@ static void* ns_listener_thread(void* arg) {
                         char lb[256]; snprintf(lb, sizeof(lb), "SS: REQ_STATS %s sent", fname); log_message(lb);
                     }
                 }
+            } else if (strcmp(cmd, KW_CMD_META_REQ_ADD) == 0) {
+                char* fname = strtok_r(NULL, " \n", &sp);
+                char* typ = strtok_r(NULL, " \n", &sp);
+                char* user = strtok_r(NULL, " \n", &sp);
+                if (fname && typ && user && (typ[0] == 'R' || typ[0] == 'W')) meta_add_request(fname, typ[0], user);
+            } else if (strcmp(cmd, KW_CMD_META_REQ_REM) == 0) {
+                char* fname = strtok_r(NULL, " \n", &sp);
+                char* typ = strtok_r(NULL, " \n", &sp);
+                char* user = strtok_r(NULL, " \n", &sp);
+                if (fname && typ && user && (typ[0] == 'R' || typ[0] == 'W')) meta_remove_request(fname, typ[0], user);
+            } else if (strcmp(cmd, KW_CMD_CHECKPOINT) == 0) {
+                char* fname = strtok_r(NULL, " \n", &sp);
+                char* tag = strtok_r(NULL, " \n", &sp);
+                if (fname && tag) do_checkpoint(fname, tag);
+            } else if (strcmp(cmd, KW_CMD_VIEWCHECKPOINT) == 0) {
+                char* fname = strtok_r(NULL, " \n", &sp);
+                char* tag = strtok_r(NULL, " \n", &sp);
+                if (fname && tag) do_viewcheckpoint(fname, tag);
+            } else if (strcmp(cmd, KW_CMD_LISTCHECKPOINTS) == 0) {
+                char* fname = strtok_r(NULL, " \n", &sp);
+                if (fname) do_listcheckpoints(fname);
+            } else if (strcmp(cmd, KW_CMD_REVERT) == 0) {
+                char* fname = strtok_r(NULL, " \n", &sp);
+                char* tag = strtok_r(NULL, " \n", &sp);
+                if (fname && tag) do_revertcheckpoint(fname, tag);
             }
         }
 
@@ -493,6 +633,9 @@ static void do_create(const char* filename, const char* owner) {
     build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
     build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
     char file_path[1024], meta_path[1024], tmppath[1024], undopath[1024];
+    // Ensure parent directory structure exists for nested paths
+    ensure_parent_dirs(files_dir, filename);
+    ensure_parent_dirs(meta_dir, filename);
     build_path(file_path, sizeof(file_path), files_dir, filename);
     build_path(meta_path, sizeof(meta_path), meta_dir, filename);
     strncat(meta_path, ".meta", sizeof(meta_path)-strlen(meta_path)-1);
@@ -538,6 +681,61 @@ static void do_delete(const char* filename) {
     char ack[BUF_CMD]; snprintf(ack, sizeof(ack), KW_ACK_DELETE " %s OK\n", filename); send_line(g_ns_socket_fd, ack);
 }
 
+static void do_createfolder(const char* folderpath) {
+    if (!folderpath || !*folderpath) return;
+    ensure_dirs();
+    char files_dir[512], meta_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
+    char f_full[1024], m_full[1024];
+    build_path(f_full, sizeof(f_full), files_dir, folderpath);
+    build_path(m_full, sizeof(m_full), meta_dir, folderpath);
+    // Create nested directory structure (mkdir -p style)
+    ensure_parent_dirs(files_dir, folderpath);
+    ensure_parent_dirs(meta_dir, folderpath);
+    mkdir(f_full, 0755);
+    mkdir(m_full, 0755);
+    char ack[BUF_CMD]; snprintf(ack, sizeof(ack), KW_ACK_CREATEFOLDER " %s OK\n", folderpath); send_line(g_ns_socket_fd, ack);
+    char lb[256]; snprintf(lb, sizeof(lb), "SS: CREATEFOLDER %s", folderpath); log_message(lb);
+}
+
+static void do_move(const char* oldname, const char* newname) {
+    if (!oldname || !newname || !*oldname || !*newname) return;
+    char files_dir[512], meta_dir[512];
+    build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
+    char old_file[1024], new_file[1024];
+    char old_meta[1024], new_meta[1024];
+    char old_tmp[1024], new_tmp[1024];
+    char old_undo[1024], new_undo[1024];
+    build_path(old_file, sizeof(old_file), files_dir, oldname);
+    build_path(new_file, sizeof(new_file), files_dir, newname);
+    build_path(old_meta, sizeof(old_meta), meta_dir, oldname); strncat(old_meta, ".meta", sizeof(old_meta)-strlen(old_meta)-1);
+    build_path(new_meta, sizeof(new_meta), meta_dir, newname); strncat(new_meta, ".meta", sizeof(new_meta)-strlen(new_meta)-1);
+    build_path(old_tmp, sizeof(old_tmp), files_dir, oldname); strncat(old_tmp, ".tmp", sizeof(old_tmp)-strlen(old_tmp)-1);
+    build_path(new_tmp, sizeof(new_tmp), files_dir, newname); strncat(new_tmp, ".tmp", sizeof(new_tmp)-strlen(new_tmp)-1);
+    build_path(old_undo, sizeof(old_undo), files_dir, oldname); strncat(old_undo, ".undo", sizeof(old_undo)-strlen(old_undo)-1);
+    build_path(new_undo, sizeof(new_undo), files_dir, newname); strncat(new_undo, ".undo", sizeof(new_undo)-strlen(new_undo)-1);
+    // Ensure target parent dirs
+    ensure_parent_dirs(files_dir, newname);
+    ensure_parent_dirs(meta_dir, newname);
+    // Only move if source is a regular file
+    struct stat st; memset(&st, 0, sizeof(st));
+    int ok = 1;
+    if (stat(old_file, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ok = 0;
+    } else {
+    // Perform renames; ignore errors individually but track overall success
+    if (rename(old_file, new_file) != 0) ok = 0;
+    // Metadata & artifacts (only if original exists)
+    rename(old_meta, new_meta);
+    rename(old_tmp, new_tmp);
+    rename(old_undo, new_undo);
+    }
+    char ack[BUF_CMD]; snprintf(ack, sizeof(ack), KW_ACK_MOVE " %s %s %s\n", oldname, newname, ok ? "OK" : "FAIL"); send_line(g_ns_socket_fd, ack);
+    char lb[256]; snprintf(lb, sizeof(lb), "SS: MOVE %s -> %s %s", oldname, newname, ok?"OK":"FAIL"); log_message(lb);
+}
+
 static void do_read_common(int fd, const char* filename) {
     char files_dir[512]; build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
     char file_path[1024]; build_path(file_path, sizeof(file_path), files_dir, filename);
@@ -575,9 +773,106 @@ static void do_undo(int client_socket_fd, const char* filename) {
     } else { send_error_ss(client_socket_fd, ERR_INVALID_ARGS, "Nothing to undo"); }
 }
 
-static int is_locked(const char* filename, int sentence_num) {
-    for (int i = 0; i < g_active_lock_count; ++i) if (strcmp(g_active_locks[i].filename, filename) == 0 && g_active_locks[i].sentence_num == sentence_num) return 1;
+
+/* ---------------- Checkpoint Functions ---------------- */
+// Sanitize a checkpoint tag: allow [A-Za-z0-9_-], replace others with '_'
+static void sanitize_tag(char* tag) {
+    for (char* p = tag; *p; ++p) {
+        if (!( (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' )) {
+            *p = '_';
+        }
+    }
+}
+
+static void build_checkpoint_dir(char* out, size_t out_sz, const char* filename) {
+    char base[512]; build_path(base, sizeof(base), g_data_dir, "checkpoints");
+    // Ensure base exists
+    mkdir(base, 0755);
+    // If filename has folders, create nested path under checkpoints mirroring structure
+    ensure_parent_dirs(base, filename); // creates intermediate dirs
+    build_path(out, out_sz, base, filename);
+    mkdir(out, 0755); // ensure leaf directory exists
+}
+
+static void checkpoint_file_paths(const char* filename, const char* tag, char* ckpt_path, size_t ckpt_sz) {
+    char dir[1024]; build_checkpoint_dir(dir, sizeof(dir), filename);
+    char safe_tag[128]; strncpy(safe_tag, tag, sizeof(safe_tag)-1); safe_tag[sizeof(safe_tag)-1] = '\0'; sanitize_tag(safe_tag);
+    snprintf(ckpt_path, ckpt_sz, "%s/%s.ckpt", dir, safe_tag);
+}
+
+static int copy_file_atomic(const char* src, const char* dst) {
+    char tmp[1024]; snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
+    int ok = (copy_file(src, tmp) == 0);
+    if (!ok) { remove(tmp); return -1; }
+    if (rename(tmp, dst) != 0) { remove(tmp); return -1; }
     return 0;
+}
+
+static void do_checkpoint(const char* filename, const char* tag) {
+    if (!filename || !tag) return;
+    char files_dir[512]; build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char file_path[1024]; build_path(file_path, sizeof(file_path), files_dir, filename);
+    struct stat st;
+    if (stat(file_path, &st) != 0) {
+        char ack[BUF_CMD];
+        snprintf(ack, sizeof(ack), KW_ACK_CHECKPOINT " %s %s FAIL\n", filename, tag);
+        send_line(g_ns_socket_fd, ack);
+        return;
+    }
+    char ckpt_path[1024]; checkpoint_file_paths(filename, tag, ckpt_path, sizeof(ckpt_path));
+    // Refuse overwrite of existing checkpoint
+    if (stat(ckpt_path, &st) == 0) {
+        char ack[BUF_CMD];
+        snprintf(ack, sizeof(ack), KW_ACK_CHECKPOINT " %s %s FAIL\n", filename, tag);
+        send_line(g_ns_socket_fd, ack);
+        return;
+    }
+    int ok = (copy_file_atomic(file_path, ckpt_path) == 0);
+    char ack[BUF_CMD]; snprintf(ack, sizeof(ack), KW_ACK_CHECKPOINT " %s %s %s\n", filename, tag, ok?"OK":"FAIL");
+    send_line(g_ns_socket_fd, ack);
+    char lb[256]; snprintf(lb, sizeof(lb), "SS: CHECKPOINT %s tag=%s %s", filename, tag, ok?"OK":"FAIL"); log_message(lb);
+}
+
+static void do_viewcheckpoint(const char* filename, const char* tag) {
+    char ckpt_path[1024]; checkpoint_file_paths(filename, tag, ckpt_path, sizeof(ckpt_path));
+    FILE* f = fopen(ckpt_path, "rb");
+    if (!f) { send_error_ss(g_ns_socket_fd, ERR_FILE_NOT_FOUND, "Checkpoint not found"); return; }
+    send_line(g_ns_socket_fd, KW_RES_DATA_START "\n");
+    char buf[BUF_DATA]; size_t n; while ((n = fread(buf,1,sizeof(buf),f))>0) { if (send_all(g_ns_socket_fd, buf, n) < 0) break; }
+    fclose(f); send_line(g_ns_socket_fd, KW_RES_DATA_END "\n");
+    char lb[256]; snprintf(lb, sizeof(lb), "SS: VIEWCHECKPOINT %s tag=%s", filename, tag); log_message(lb);
+}
+
+static void do_listcheckpoints(const char* filename) {
+    char dir[1024]; build_checkpoint_dir(dir, sizeof(dir), filename);
+    DIR* d = opendir(dir);
+    send_line(g_ns_socket_fd, KW_RES_DATA_START "\n");
+    if (!d) { send_line(g_ns_socket_fd, KW_RES_DATA_END "\n"); return; }
+    struct dirent* de; while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        size_t ln = strlen(de->d_name);
+        if (ln > 5 && strcmp(de->d_name + ln - 5, ".ckpt") == 0) {
+            char tag[128]; strncpy(tag, de->d_name, ln - 5); tag[ln - 5] = '\0';
+            char line[256]; snprintf(line, sizeof(line), "TAG %s\n", tag); send_line(g_ns_socket_fd, line);
+        }
+    }
+    closedir(d);
+    send_line(g_ns_socket_fd, KW_RES_DATA_END "\n");
+    char lb[256]; snprintf(lb, sizeof(lb), "SS: LISTCHECKPOINTS %s", filename); log_message(lb);
+}
+
+static void do_revertcheckpoint(const char* filename, const char* tag) {
+    if (!filename || !tag) return;
+    char files_dir[512]; build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
+    char file_path[1024]; build_path(file_path, sizeof(file_path), files_dir, filename);
+    char ckpt_path[1024]; checkpoint_file_paths(filename, tag, ckpt_path, sizeof(ckpt_path));
+    struct stat st;
+    int ok = 0;
+    if (stat(file_path, &st) == 0 && stat(ckpt_path, &st) == 0) {
+        ok = (copy_file_atomic(ckpt_path, file_path) == 0);
+    }
+    char ack[BUF_CMD]; snprintf(ack, sizeof(ack), KW_ACK_REVERT " %s %s %s\n", filename, tag, ok?"OK":"FAIL"); send_line(g_ns_socket_fd, ack);
+    char lb[256]; snprintf(lb, sizeof(lb), "SS: REVERT %s tag=%s %s", filename, tag, ok?"OK":"FAIL"); log_message(lb);
 }
 
 static int do_write_lock(int client_socket_fd, const char* filename, int sentence_num, const char* user) {
@@ -603,11 +898,12 @@ static int do_write_lock(int client_socket_fd, const char* filename, int sentenc
     if (g_session_count < (int)(sizeof(g_sessions)/sizeof(g_sessions[0]))) {
         WriteSession* s = &g_sessions[g_session_count++];
         strncpy(s->filename, filename, sizeof(s->filename)-1); s->filename[sizeof(s->filename)-1] = '\0';
-    s->sentence_num = sentence_num;
-    if (user) { strncpy(s->user, user, sizeof(s->user)-1); s->user[sizeof(s->user)-1] = '\0'; } else { s->user[0] = '\0'; }
+        s->sentence_num = sentence_num;
+        if (user) { strncpy(s->user, user, sizeof(s->user)-1); s->user[sizeof(s->user)-1] = '\0'; } else { s->user[0] = '\0'; }
         s->pre = concat_range(sentences, 0, sentence_num - 1);
         s->cur = (sentence_num < scount) ? strdup(sentences[sentence_num]) : strdup("");
-        s->post = concat_range(sentences, sentence_num + 1, scount - 1);
+        s->post_orig = concat_range(sentences, sentence_num + 1, scount - 1);
+        s->post_extra = strdup("");
         s->cur_orig = s->cur ? strdup(s->cur) : strdup("");
     }
     pthread_mutex_unlock(&g_session_mutex);
@@ -658,30 +954,27 @@ static int write_whole_tmp(const char* filename, const char* content, size_t len
 }
 
 static char** split_sentences(const char* text, int* count) {
-    size_t n = strlen(text); char* copy = (char*)malloc(n + 1); strcpy(copy, text);
-    char** arr = (char**)malloc(sizeof(char*) * 2048); int cnt = 0; char* start = copy;
-    int in_quote = 0; char quote_char = 0;
-    
+    // Split on every '.', '!' or '?' as sentence delimiters (even inside words/quotes).
+    size_t n = strlen(text);
+    char* copy = (char*)malloc(n + 1);
+    strcpy(copy, text);
+    char** arr = (char**)malloc(sizeof(char*) * 4096);
+    int cnt = 0;
+    char* start = copy;
     for (size_t i = 0; i < n; ++i) {
-        // Track quote state
-        if ((copy[i] == '"' || copy[i] == '\'') && (i == 0 || copy[i-1] != '\\')) {
-            if (!in_quote) {
-                in_quote = 1;
-                quote_char = copy[i];
-            } else if (copy[i] == quote_char) {
-                in_quote = 0;
-                quote_char = 0;
-            }
-        }
-        
-        // Only split on delimiters when NOT inside quotes
-        if (!in_quote && (copy[i] == '.' || copy[i] == '!' || copy[i] == '?')) {
-            size_t len = (copy + i + 1) - start; char* s = (char*)malloc(len + 1);
-            memcpy(s, start, len); s[len] = '\0'; arr[cnt++] = s; start = copy + i + 1;
+        if (copy[i] == '.' || copy[i] == '!' || copy[i] == '?') {
+            size_t len = (copy + i + 1) - start;
+            char* s = (char*)malloc(len + 1);
+            memcpy(s, start, len);
+            s[len] = '\0';
+            arr[cnt++] = s;
+            start = copy + i + 1;
         }
     }
     if (*start) arr[cnt++] = strdup(start);
-    *count = cnt; free(copy); return arr;
+    *count = cnt;
+    free(copy);
+    return arr;
 }
 
 static void free_str_array(char** arr, int count) { for (int i = 0; i < count; ++i) free(arr[i]); free(arr); }
@@ -765,22 +1058,48 @@ static int do_write_update(const char* filename, int sentence_num, int word_inde
             free(content_copy);
             return -1;
         }
-        // Treat content as a SINGLE word (don't split it)
-        char** new_words = (char**)malloc(sizeof(char*) * (wcount + 2)); int pos = 0;
+        // Split content into words and insert preserving order
+        int insc = 0; char** ins_words = split_words(content_copy, &insc);
+        char** new_words = (char**)malloc(sizeof(char*) * (wcount + insc + 2)); int pos = 0;
         for (int i = 0; i < word_index; ++i) new_words[pos++] = strdup(words[i]);
-        new_words[pos++] = strdup(content_copy); // Insert content as single word
+        for (int i = 0; i < insc; ++i) new_words[pos++] = strdup(ins_words[i]);
         for (int i = word_index; i < wcount; ++i) new_words[pos++] = strdup(words[i]);
         int new_wcount = pos;
         for (int i = 0; i < wcount; ++i) free(words[i]); free(words);
-        char* new_sentence = join_words(new_words, new_wcount); for (int i = 0; i < new_wcount; ++i) free(new_words[i]); free(new_words);
+        for (int i = 0; i < insc; ++i) free(ins_words[i]); free(ins_words);
+        char* new_sentence = join_words(new_words, new_wcount);
+        for (int i = 0; i < new_wcount; ++i) free(new_words[i]); free(new_words);
         if (s->cur) free(s->cur); s->cur = new_sentence;
 
-    // build full content: pre + cur + post with proper spacing
-    char* parts[3]; int pc = 0; if (s->pre && *s->pre) parts[pc++] = s->pre; if (s->cur && *s->cur) parts[pc++] = s->cur; if (s->post && *s->post) parts[pc++] = s->post;
-    size_t off = 0; char* full = NULL; if (pc > 0) full = join_sentences(parts, pc, &off); else { full = strdup(""); off = 0; }
+        // Re-segment s->cur by sentence delimiters and move trailing fragments into post_extra
+        int fragc = 0; char** frags = split_sentences(s->cur, &fragc);
+        if (fragc > 1) {
+            char* first = strdup(frags[0]);
+            size_t extra_len = 0; char* extra = NULL;
+            if (fragc - 1 > 0) extra = join_sentences(&frags[1], fragc - 1, &extra_len); else extra = strdup("");
+            free(s->cur); s->cur = first;
+            if (extra && *extra) {
+                if (s->post_extra && *s->post_extra) {
+                    size_t a = strlen(s->post_extra), b = strlen(extra);
+                    char* combined = (char*)malloc(a + 1 + b + 1);
+                    memcpy(combined, s->post_extra, a); combined[a] = ' ';
+                    memcpy(combined + a + 1, extra, b); combined[a + 1 + b] = '\0';
+                    free(s->post_extra); s->post_extra = combined;
+                } else {
+                    if (s->post_extra) free(s->post_extra);
+                    s->post_extra = strdup(extra);
+                }
+            }
+            for (int i = 0; i < fragc; ++i) free(frags[i]);
+            free(frags);
+            free(extra);
+        } else {
+            for (int i = 0; i < fragc; ++i) free(frags[i]);
+            free(frags);
+        }
+
         pthread_mutex_unlock(&g_session_mutex);
         // Do not write .tmp during session; commit happens on release with merge
-        free(full);
         free(content_copy);
         return 0;
     }
@@ -826,8 +1145,8 @@ static int do_write_release(const char* filename, int sentence_num) {
     // Permission revalidation: user must still have write access
     int allowed = 1;
     if (s) {
-        char owner[64] = {0}; char rusers[10][50]; int rcnt = 0; char wusers[10][50]; int wcnt = 0;
-        if (meta_load(filename, owner, sizeof(owner), rusers, &rcnt, wusers, &wcnt) == 0) {
+    char owner[64] = {0}; char rusers[10][50]; int rcnt = 0; char wusers[10][50]; int wcnt = 0; char qusers[20][50]; char qtypes[20]; int qcnt = 0;
+    if (meta_load(filename, owner, sizeof(owner), rusers, &rcnt, wusers, &wcnt, qusers, qtypes, &qcnt) == 0) {
             allowed = 0;
             if (s->user[0] != '\0') {
                 if (strcmp(owner, s->user) == 0) allowed = 1; else {
@@ -864,14 +1183,23 @@ static int do_write_release(const char* filename, int sentence_num) {
         // Fallback to original index if available
         if (orig_index >= 0 && orig_index < scount) target_idx = orig_index; else target_idx = scount; // append if out of range
     }
-    // Build new sentences array with replacement at target_idx
-    int new_count = (target_idx < scount ? scount : scount + 1);
-    char** merged = (char**)malloc(sizeof(char*) * (new_count + 1));
+    // Build new sentences array with replacement at target_idx and inject extra fragments created during this session
+    int extra_cnt = 0; char** extra_arr = NULL;
+    pthread_mutex_lock(&g_session_mutex);
+    sidx = find_session(filename, sentence_num);
+    if (sidx >= 0 && g_sessions[sidx].post_extra && *g_sessions[sidx].post_extra) {
+        extra_arr = split_sentences(g_sessions[sidx].post_extra, &extra_cnt);
+    }
+    pthread_mutex_unlock(&g_session_mutex);
+    int new_count = scount + extra_cnt;
+    char** merged = (char**)malloc(sizeof(char*) * (new_count + 2));
     int m = 0;
     for (int i = 0; i < target_idx && i < scount; ++i) merged[m++] = strdup(sentences[i]);
     merged[m++] = cur_updated ? strdup(cur_updated) : strdup("");
+    for (int i = 0; i < extra_cnt; ++i) merged[m++] = strdup(extra_arr[i]);
     if (target_idx < scount) { for (int i = target_idx + 1; i < scount; ++i) merged[m++] = strdup(sentences[i]); }
     free_str_array(sentences, scount);
+    if (extra_arr) { for (int i = 0; i < extra_cnt; ++i) free(extra_arr[i]); free(extra_arr); }
     size_t out_len = 0; char* rebuilt = join_sentences(merged, m, &out_len);
     for (int i = 0; i < m; ++i) free(merged[i]); free(merged);
     if (cur_updated) free(cur_updated); if (cur_anchor) free(cur_anchor);
@@ -979,7 +1307,8 @@ static void free_session(WriteSession* s) {
     if (!s) return;
     if (s->pre) { free(s->pre); s->pre = NULL; }
     if (s->cur) { free(s->cur); s->cur = NULL; }
-    if (s->post) { free(s->post); s->post = NULL; }
+    if (s->post_orig) { free(s->post_orig); s->post_orig = NULL; }
+    if (s->post_extra) { free(s->post_extra); s->post_extra = NULL; }
     if (s->cur_orig) { free(s->cur_orig); s->cur_orig = NULL; }
 }
 
