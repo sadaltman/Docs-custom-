@@ -159,6 +159,42 @@ static char user_list[100][50];
 static int user_count = 0;
 static pthread_mutex_t user_list_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+// ---- User persistence ----
+static const char* USERS_META_FILE = "users.meta";
+
+static void save_users(void) {
+    pthread_mutex_lock(&user_list_mutex);
+    char tmpname[64]; snprintf(tmpname, sizeof(tmpname), "%s.tmp", USERS_META_FILE);
+    FILE* f = fopen(tmpname, "w");
+    if (f) {
+        for (int i = 0; i < user_count; ++i) {
+            fprintf(f, "%s\n", user_list[i]);
+        }
+        fclose(f);
+        rename(tmpname, USERS_META_FILE);
+    }
+    pthread_mutex_unlock(&user_list_mutex);
+}
+
+static void load_users(void) {
+    pthread_mutex_lock(&user_list_mutex);
+    FILE* f = fopen(USERS_META_FILE, "r");
+    if (!f) { pthread_mutex_unlock(&user_list_mutex); return; }
+    char line[128];
+    user_count = 0; // reset then load
+    while (fgets(line, sizeof(line), f)) {
+        char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
+        if (*line == '\0') continue;
+        if (user_count < (int)(sizeof(user_list)/sizeof(user_list[0]))) {
+            strncpy(user_list[user_count], line, sizeof(user_list[user_count])-1);
+            user_list[user_count][sizeof(user_list[user_count])-1] = '\0';
+            user_count++;
+        }
+    }
+    fclose(f);
+    pthread_mutex_unlock(&user_list_mutex);
+}
+
 /* --- Simple hashmap for filename -> file_map index (separate chaining) --- */
 #define HM_SIZE 4096
 typedef struct HMNode {
@@ -466,8 +502,9 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    // Load persisted folders registry before serving
+    // Load persisted registries before serving
     load_folders();
+    load_users();
     log_message("Name Server listening...");
 
     while (1) {
@@ -795,6 +832,12 @@ void* handle_client(void* arg) {
             strncpy(user_list[user_count], ci->username, sizeof(user_list[user_count])-1);
             user_list[user_count][sizeof(user_list[user_count])-1] = '\0';
             user_count++;
+            // Persist immediately after adding new user
+            // Note: save_users acquires user_list_mutex again; release before calling to avoid deadlock
+            pthread_mutex_unlock(&user_list_mutex);
+            save_users();
+            // Re-acquire for consistency in this scope before proceeding
+            pthread_mutex_lock(&user_list_mutex);
         }
     }
     pthread_mutex_unlock(&user_list_mutex);

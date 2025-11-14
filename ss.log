@@ -143,3 +143,289 @@
 [2025-11-12 12:48:55] Storage Server registered with Name Server.
 [2025-11-12 12:48:55] Storage Server listening on 6005
 [2025-11-12 12:57:14] Name Server disconnected.
+[2025-11-14 18:25:06] Storage Server registered with Name Server.
+[2025-11-14 18:25:06] Storage Server listening on 6001
+[2025-11-14 18:25:43] Storage Server registered with Name Server.
+[2025-11-14 18:25:43] Storage Server listening on 6001
+[2025-11-14 18:25:51] SS: REQ_STATS j.txt
+[2025-11-14 18:25:51] SS: REQ_STATS j.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS kl.txt
+[2025-11-14 18:25:51] SS: REQ_STATS kl.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS new.txt
+[2025-11-14 18:25:51] SS: REQ_STATS new.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS testing.txt
+[2025-11-14 18:25:51] SS: REQ_STATS testing.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS a.txt
+[2025-11-14 18:25:51] SS: REQ_STATS a.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS test.txt
+[2025-11-14 18:25:51] SS: REQ_STATS test.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS hello.txt
+[2025-11-14 18:25:51] SS: REQ_STATS hello.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS kavishtest.txt
+[2025-11-14 18:25:51] SS: REQ_STATS kavishtest.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS k.txt
+[2025-11-14 18:25:51] SS: REQ_STATS k.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS FGH.TXT
+[2025-11-14 18:25:51] SS: REQ_STATS FGH.TXT sent
+[2025-11-14 18:25:51] SS: REQ_STATS lm.txt
+[2025-11-14 18:25:51] SS: REQ_STATS lm.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS m.txt
+[2025-11-14 18:25:51] SS: REQ_STATS m.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS LMAO.txt
+[2025-11-14 18:25:51] SS: REQ_STATS LMAO.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS check.txt
+[2025-11-14 18:25:51] SS: REQ_STATS check.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS myfile1.txt
+[2025-11-14 18:25:51] SS: REQ_STATS myfile1.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS kmkansjhas.txt
+[2025-11-14 18:25:51] SS: REQ_STATS kmkansjhas.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS n.txt
+[2025-11-14 18:25:51] SS: REQ_STATS n.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS y.txt
+[2025-11-14 18:25:51] SS: REQ_STATS y.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS myfile2.txt
+[2025-11-14 18:25:51] SS: REQ_STATS myfile2.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS check1.txt
+[2025-11-14 18:25:51] SS: REQ_STATS check1.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS james.txt
+[2025-11-14 18:25:51] SS: REQ_STATS james.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS aksjlaksjl.txt
+[2025-11-14 18:25:51] SS: REQ_STATS aksjlaksjl.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS ghost.txt
+[2025-11-14 18:25:51] SS: REQ_STATS ghost.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS LMAOO.txt
+[2025-11-14 18:25:51] SS: REQ_STATS LMAOO.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS hj.txt
+[2025-11-14 18:25:51] SS: REQ_STATS hj.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS haksas.txt
+[2025-11-14 18:25:51] SS: REQ_STATS haksas.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS jainam.txt
+[2025-11-14 18:25:51] SS: REQ_STATS jainam.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS h.txt
+[2025-11-14 18:25:51] SS: REQ_STATS h.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS asoasas.txt
+[2025-11-14 18:25:51] SS: REQ_STATS asoasas.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS hello/a.txt
+[2025-11-14 18:25:51] SS: REQ_STATS hello/a.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS mkmkm.txt
+[2025-11-14 18:25:51] SS: REQ_STATS mkmkm.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS hello2/nee.txt
+[2025-11-14 18:25:51] SS: REQ_STATS hello2/nee.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS hello2/marco.txt
+[2025-11-14 18:25:51] SS: REQ_STATS hello2/marco.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS AS.TXT
+[2025-11-14 18:25:51] SS: REQ_STATS AS.TXT sent
+[2025-11-14 18:25:51] SS: REQ_STATS l.txt
+[2025-11-14 18:25:51] SS: REQ_STATS l.txt sent
+[2025-11-14 18:25:51] SS: REQ_STATS logworks.txt
+[2025-11-14 18:25:51] SS: REQ_STATS logworks.txt sent
+[2025-11-14 18:28:57] Name Server disconnected.
+[2025-11-14 18:30:47] Storage Server registered with Name Server.
+[2025-11-14 18:30:47] Storage Server listening on 6001
+[2025-11-14 18:31:29] SS: CMD_CREATE ajksjkajs.txtT owner=marco
+[2025-11-14 18:31:29] SS: ACK_CREATE ajksjkajs.txtT -> NS
+[2025-11-14 18:34:59] Name Server disconnected.
+[2025-11-14 18:35:30] Storage Server registered with Name Server.
+[2025-11-14 18:35:30] Storage Server listening on 6001
+[2025-11-14 18:38:03] Name Server disconnected.
+[2025-11-14 18:38:53] Storage Server registered with Name Server.
+[2025-11-14 18:38:53] Storage Server listening on 6001
+[2025-11-14 18:39:11] SS: CMD_CREATE jkjkjkjakjsa.tx owner=kkjk
+[2025-11-14 18:39:11] SS: ACK_CREATE jkjkjkjakjsa.tx -> NS
+[2025-11-14 18:39:14] SS: CMD_CREATE jkjkjkjakjsa.txt owner=kkjk
+[2025-11-14 18:39:14] SS: ACK_CREATE jkjkjkjakjsa.txt -> NS
+[2025-11-14 18:39:19] SS: REQ_STATS j.txt
+[2025-11-14 18:39:19] SS: REQ_STATS j.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS kl.txt
+[2025-11-14 18:39:19] SS: REQ_STATS kl.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS new.txt
+[2025-11-14 18:39:19] SS: REQ_STATS new.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS testing.txt
+[2025-11-14 18:39:19] SS: REQ_STATS testing.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS a.txt
+[2025-11-14 18:39:19] SS: REQ_STATS a.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS test.txt
+[2025-11-14 18:39:19] SS: REQ_STATS test.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS hello.txt
+[2025-11-14 18:39:19] SS: REQ_STATS hello.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS kavishtest.txt
+[2025-11-14 18:39:19] SS: REQ_STATS kavishtest.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS k.txt
+[2025-11-14 18:39:19] SS: REQ_STATS k.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS FGH.TXT
+[2025-11-14 18:39:19] SS: REQ_STATS FGH.TXT sent
+[2025-11-14 18:39:19] SS: REQ_STATS lm.txt
+[2025-11-14 18:39:19] SS: REQ_STATS lm.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS m.txt
+[2025-11-14 18:39:19] SS: REQ_STATS m.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS LMAO.txt
+[2025-11-14 18:39:19] SS: REQ_STATS LMAO.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS check.txt
+[2025-11-14 18:39:19] SS: REQ_STATS check.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS myfile1.txt
+[2025-11-14 18:39:19] SS: REQ_STATS myfile1.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS kmkansjhas.txt
+[2025-11-14 18:39:19] SS: REQ_STATS kmkansjhas.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS n.txt
+[2025-11-14 18:39:19] SS: REQ_STATS n.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS y.txt
+[2025-11-14 18:39:19] SS: REQ_STATS y.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS myfile2.txt
+[2025-11-14 18:39:19] SS: REQ_STATS myfile2.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS check1.txt
+[2025-11-14 18:39:19] SS: REQ_STATS check1.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS james.txt
+[2025-11-14 18:39:19] SS: REQ_STATS james.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS ajksjkajs.txtT
+[2025-11-14 18:39:19] SS: REQ_STATS ajksjkajs.txtT sent
+[2025-11-14 18:39:19] SS: REQ_STATS aksjlaksjl.txt
+[2025-11-14 18:39:19] SS: REQ_STATS aksjlaksjl.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS ghost.txt
+[2025-11-14 18:39:19] SS: REQ_STATS ghost.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS LMAOO.txt
+[2025-11-14 18:39:19] SS: REQ_STATS LMAOO.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS hj.txt
+[2025-11-14 18:39:19] SS: REQ_STATS hj.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS haksas.txt
+[2025-11-14 18:39:19] SS: REQ_STATS haksas.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS jainam.txt
+[2025-11-14 18:39:19] SS: REQ_STATS jainam.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS h.txt
+[2025-11-14 18:39:19] SS: REQ_STATS h.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS asoasas.txt
+[2025-11-14 18:39:19] SS: REQ_STATS asoasas.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS hello/a.txt
+[2025-11-14 18:39:19] SS: REQ_STATS hello/a.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS mkmkm.txt
+[2025-11-14 18:39:19] SS: REQ_STATS mkmkm.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS hello2/nee.txt
+[2025-11-14 18:39:19] SS: REQ_STATS hello2/nee.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS hello2/marco.txt
+[2025-11-14 18:39:19] SS: REQ_STATS hello2/marco.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS AS.TXT
+[2025-11-14 18:39:19] SS: REQ_STATS AS.TXT sent
+[2025-11-14 18:39:19] SS: REQ_STATS l.txt
+[2025-11-14 18:39:19] SS: REQ_STATS l.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS logworks.txt
+[2025-11-14 18:39:19] SS: REQ_STATS logworks.txt sent
+[2025-11-14 18:39:19] SS: REQ_STATS jkjkjkjakjsa.tx
+[2025-11-14 18:39:19] SS: REQ_STATS jkjkjkjakjsa.tx sent
+[2025-11-14 18:39:19] SS: REQ_STATS jkjkjkjakjsa.txt
+[2025-11-14 18:39:19] SS: REQ_STATS jkjkjkjakjsa.txt sent
+[2025-11-14 18:42:15] Name Server disconnected.
+[2025-11-14 18:42:52] Storage Server registered with Name Server.
+[2025-11-14 18:42:52] Storage Server listening on 6001
+[2025-11-14 18:43:15] SS: CMD_CREATE kjkajksjkajbshjagsj.txt owner=ruby
+[2025-11-14 18:43:15] SS: ACK_CREATE kjkajksjkajbshjagsj.txt -> NS
+[2025-11-14 18:43:36] SS: REQ_STATS jkjkjkjakjsa.txt
+[2025-11-14 18:43:36] SS: REQ_STATS jkjkjkjakjsa.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS j.txt
+[2025-11-14 18:43:36] SS: REQ_STATS j.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS kl.txt
+[2025-11-14 18:43:36] SS: REQ_STATS kl.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS new.txt
+[2025-11-14 18:43:36] SS: REQ_STATS new.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS testing.txt
+[2025-11-14 18:43:36] SS: REQ_STATS testing.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS a.txt
+[2025-11-14 18:43:36] SS: REQ_STATS a.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS test.txt
+[2025-11-14 18:43:36] SS: REQ_STATS test.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS hello.txt
+[2025-11-14 18:43:36] SS: REQ_STATS hello.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS kavishtest.txt
+[2025-11-14 18:43:36] SS: REQ_STATS kavishtest.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS k.txt
+[2025-11-14 18:43:36] SS: REQ_STATS k.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS FGH.TXT
+[2025-11-14 18:43:36] SS: REQ_STATS FGH.TXT sent
+[2025-11-14 18:43:36] SS: REQ_STATS lm.txt
+[2025-11-14 18:43:36] SS: REQ_STATS lm.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS jkjkjkjakjsa.tx
+[2025-11-14 18:43:36] SS: REQ_STATS jkjkjkjakjsa.tx sent
+[2025-11-14 18:43:36] SS: REQ_STATS m.txt
+[2025-11-14 18:43:36] SS: REQ_STATS m.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS LMAO.txt
+[2025-11-14 18:43:36] SS: REQ_STATS LMAO.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS check.txt
+[2025-11-14 18:43:36] SS: REQ_STATS check.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS myfile1.txt
+[2025-11-14 18:43:36] SS: REQ_STATS myfile1.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS kmkansjhas.txt
+[2025-11-14 18:43:36] SS: REQ_STATS kmkansjhas.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS n.txt
+[2025-11-14 18:43:36] SS: REQ_STATS n.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS y.txt
+[2025-11-14 18:43:36] SS: REQ_STATS y.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS myfile2.txt
+[2025-11-14 18:43:36] SS: REQ_STATS myfile2.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS check1.txt
+[2025-11-14 18:43:36] SS: REQ_STATS check1.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS james.txt
+[2025-11-14 18:43:36] SS: REQ_STATS james.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS ajksjkajs.txtT
+[2025-11-14 18:43:36] SS: REQ_STATS ajksjkajs.txtT sent
+[2025-11-14 18:43:36] SS: REQ_STATS aksjlaksjl.txt
+[2025-11-14 18:43:36] SS: REQ_STATS aksjlaksjl.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS ghost.txt
+[2025-11-14 18:43:36] SS: REQ_STATS ghost.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS LMAOO.txt
+[2025-11-14 18:43:36] SS: REQ_STATS LMAOO.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS hj.txt
+[2025-11-14 18:43:36] SS: REQ_STATS hj.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS haksas.txt
+[2025-11-14 18:43:36] SS: REQ_STATS haksas.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS jainam.txt
+[2025-11-14 18:43:36] SS: REQ_STATS jainam.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS h.txt
+[2025-11-14 18:43:36] SS: REQ_STATS h.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS asoasas.txt
+[2025-11-14 18:43:36] SS: REQ_STATS asoasas.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS hello/a.txt
+[2025-11-14 18:43:36] SS: REQ_STATS hello/a.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS mkmkm.txt
+[2025-11-14 18:43:36] SS: REQ_STATS mkmkm.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS hello2/nee.txt
+[2025-11-14 18:43:36] SS: REQ_STATS hello2/nee.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS hello2/marco.txt
+[2025-11-14 18:43:36] SS: REQ_STATS hello2/marco.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS AS.TXT
+[2025-11-14 18:43:36] SS: REQ_STATS AS.TXT sent
+[2025-11-14 18:43:36] SS: REQ_STATS l.txt
+[2025-11-14 18:43:36] SS: REQ_STATS l.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS logworks.txt
+[2025-11-14 18:43:36] SS: REQ_STATS logworks.txt sent
+[2025-11-14 18:43:36] SS: REQ_STATS kjkajksjkajbshjagsj.txt
+[2025-11-14 18:43:36] SS: REQ_STATS kjkajksjkajbshjagsj.txt sent
+[2025-11-14 18:48:58] Name Server disconnected.
+[2025-11-14 18:49:57] Storage Server registered with Name Server.
+[2025-11-14 18:49:57] Storage Server listening on 6001
+[2025-11-14 18:51:14] Name Server disconnected.
+[2025-11-14 18:55:29] Storage Server registered with Name Server.
+[2025-11-14 18:55:29] Storage Server listening on 6001
+[2025-11-14 18:55:47] SS: CMD_CREATE ahahahahkahkhja.txt owner=rudy
+[2025-11-14 18:55:47] SS: ACK_CREATE ahahahahkahkhja.txt -> NS
+[2025-11-14 19:01:51] Name Server disconnected.
+[2025-11-14 19:03:02] Storage Server registered with Name Server.
+[2025-11-14 19:03:02] Storage Server listening on 6001
+[2025-11-14 19:05:11] Name Server disconnected.
+[2025-11-14 19:05:34] Storage Server registered with Name Server.
+[2025-11-14 19:05:34] Storage Server listening on 6001
+[2025-11-14 19:08:01] Name Server disconnected.
+[2025-11-14 19:17:21] Storage Server registered with Name Server.
+[2025-11-14 19:17:21] Storage Server listening on 6001
+[2025-11-14 19:37:08] Name Server disconnected.
+[2025-11-14 19:38:05] Storage Server registered with Name Server.
+[2025-11-14 19:38:05] Storage Server listening on 6001
+[2025-11-14 19:45:36] Name Server disconnected.
+[2025-11-14 19:45:47] Storage Server registered with Name Server.
+[2025-11-14 19:45:47] Storage Server listening on 6001
+[2025-11-14 19:46:57] Name Server disconnected.
+[2025-11-14 19:47:05] Storage Server registered with Name Server.
+[2025-11-14 19:47:05] Storage Server listening on 6001
+[2025-11-14 19:47:22] Name Server disconnected.
+[2025-11-14 19:47:28] Storage Server registered with Name Server.
+[2025-11-14 19:47:28] Storage Server listening on 6001
+[2025-11-14 19:48:00] Name Server disconnected.
+[2025-11-14 19:48:11] Storage Server registered with Name Server.
+[2025-11-14 19:48:11] Storage Server listening on 6001
