@@ -15,3 +15,22 @@ VIEW
 LIST
 YT
 easteregg
+LISTFOLDERS
+VIEW -l
+LISTFOLDERS -a
+VIEW -l
+UNDO logworks.txt
+READ logworks.txt
+WRITE logworks.txt 2
+WRITE logworks.txt 1
+READ logworks.txt
+UNDO logworks.txt
+LIST
+LISTFOLDERS
+LISTFOLDERS -al
+LISTFOLDERS -a
+LISTFOLDERS -l
+LISTFOLDERS -al
+LISTFOLDERS -l
+LISTFOLDERS
+VIEWFOLDER hello

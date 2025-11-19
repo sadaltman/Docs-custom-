@@ -94,6 +94,7 @@ static char* concat_range(char** arr, int start, int end);
 static char g_data_dir[256];
 static int g_ns_socket_fd = -1;
 static int g_client_listen_port = 0;
+static char g_advertised_ip[50] = {0};
 static pthread_mutex_t g_file_io_mutex = PTHREAD_MUTEX_INITIALIZER; // serialize final writes
 
 /* Forward decls */
@@ -452,7 +453,7 @@ static int connect_and_register_to_ns(const char* ns_ip, int ns_port) {
     g_ns_socket_fd = sockfd;
 
     char reg[BUF_CMD];
-    snprintf(reg, sizeof(reg), KW_REGISTER_SS " 127.0.0.1 %d\n", g_client_listen_port);
+    snprintf(reg, sizeof(reg), KW_REGISTER_SS " %s %d\n", g_advertised_ip, g_client_listen_port);
     if (send_line(sockfd, reg) < 0) { fprintf(stderr, "Failed to send REGISTER_SS\n"); return -1; }
 
     char ack[BUF_CMD+1];
@@ -1279,9 +1280,23 @@ static void* handle_client_request(void* arg) {
 }
 
 int main(int argc, char *argv[]) {
-    if (argc != 5) { fprintf(stderr, "Usage: ./storageserver <ns_ip> <ns_port> <client_listen_port> <data_dir>\n"); return EXIT_FAILURE; }
-    const char* ns_ip = argv[1]; int ns_port = atoi(argv[2]); g_client_listen_port = atoi(argv[3]);
-    strncpy(g_data_dir, argv[4], sizeof(g_data_dir)-1); g_data_dir[sizeof(g_data_dir)-1] = '\0';
+    if (argc != 5 && argc != 6) { 
+        fprintf(stderr, "Usage: ./storageserver <ns_ip> <ns_port> <client_listen_port> <data_dir> [advertised_ip]\n"); 
+        return EXIT_FAILURE; 
+    }
+    const char* ns_ip = argv[1]; 
+    int ns_port = atoi(argv[2]); 
+    g_client_listen_port = atoi(argv[3]);
+    strncpy(g_data_dir, argv[4], sizeof(g_data_dir)-1); 
+    g_data_dir[sizeof(g_data_dir)-1] = '\0';
+    
+    // Use advertised IP if provided, otherwise use ns_ip as the advertised IP
+    if (argc == 6) {
+        strncpy(g_advertised_ip, argv[5], sizeof(g_advertised_ip)-1);
+    } else {
+        strncpy(g_advertised_ip, ns_ip, sizeof(g_advertised_ip)-1);
+    }
+    g_advertised_ip[sizeof(g_advertised_ip)-1] = '\0';
     pthread_mutex_init(&g_lock_list_mutex, NULL); ensure_dirs();
     if (connect_and_register_to_ns(ns_ip, ns_port) != 0) { fprintf(stderr, "Failed to register with Name Server.\n"); return EXIT_FAILURE; }
     pthread_t ns_tid; pthread_create(&ns_tid, NULL, ns_listener_thread, NULL);

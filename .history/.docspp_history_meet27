@@ -1,0 +1,79 @@
+CREATE meet27cant.txt
+CREATE meet27ssss.txt
+LIST
+VIEW -al
+VIEW
+CREATE wifi.txt
+WRITE wifi.txt 0
+WRITE mmmm.txt 0
+VIEW
+WRITE mmmm.txt 0
+WRITE myfile1.txt
+WRITE myfile1.txt 0
+VIEW -al
+VIEW
+WRITE wifi.txt
+WRITE wifi.txt 0
+READ wifi.txt
+WRITE wifi.txt 4
+READ wifi.txt
+READ mmmm.txt
+WRITE mmmm.txt
+WRITE mmmm.txt 0
+LIST
+VIEW -al
+LIST
+VIEW -al
+VIEW -l
+VIEW -al
+LISt
+LIST
+VIEW -al
+VIEWFOLDER
+VIEWFOLDER -al
+VIEWFOLDER -a
+VIEWFOLDER -l
+VIEWFOLDER f1 -al
+VIEWFOLDER f2 -al
+VIEWFOLDER hello -al
+VIEWFOLDER hello2 -al
+LISTFOLDERS
+LISTFOLDERS -al
+LISTFOLDERS -a
+LISTFOLDERS -l
+LISTFOLDERS
+VIEW
+VIEW -l
+UNDO logworks.txt
+READ logworks.txt
+UNDO logworks.txt
+WRITE logworks.txt 1
+UNDO logworks.txt
+WRITE logworks.txt 1
+VIEW
+LISTFOLDERS
+LISTFOLDERS -al
+HELP
+EASTEREGG
+VIEW
+VIEW -l
+WRITE new4.txt
+WRITE new4.txt 0
+WRITE new4.txt 5
+READ new4.txt
+WRITE new4.txt 3
+READ new4.txt
+HELP
+VIEWFOLDER
+VIEWFOLDER -l
+LISTFOLDERS
+EASTEREGG
+VIEW -al
+LISTFOLDERS -al
+HELP
+VIEW
+VIEW -l
+READ myfile2.txt
+READ myfile1.txt
+READ logworks.txt
+READ new4.txt

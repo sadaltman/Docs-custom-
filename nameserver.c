@@ -111,8 +111,17 @@ static pthread_mutex_t file_meta_mutex = PTHREAD_MUTEX_INITIALIZER;
 // Folder registry (hierarchical paths ending with '/')
 static char folder_names[1000][200];
 static char folder_owners[1000][50];
+static char folder_created[1000][32];
+static char folder_last_access[1000][32];
 static int folder_count = 0;
 static pthread_mutex_t folder_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Comparator for folder indices (alphabetical by folder_names) */
+static int cmp_folder_indices(const void* a, const void* b) {
+    int ia = *(const int*)a;
+    int ib = *(const int*)b;
+    return strcmp(folder_names[ia], folder_names[ib]);
+}
 
 // ---- Folder persistence ----
 static const char* FOLDERS_META_FILE = "folders.meta";
@@ -123,7 +132,8 @@ static void save_folders(void) {
     FILE* f = fopen(tmpname, "w");
     if (f) {
         for (int i = 0; i < folder_count; ++i) {
-            fprintf(f, "%s\t%s\n", folder_names[i], folder_owners[i]);
+            // Persist: name TAB owner TAB created TAB last_access
+            fprintf(f, "%s\t%s\t%s\t%s\n", folder_names[i], folder_owners[i], folder_created[i], folder_last_access[i]);
         }
         fclose(f);
         rename(tmpname, FOLDERS_META_FILE);
@@ -138,16 +148,26 @@ static void load_folders(void) {
     char line[512];
     while (fgets(line, sizeof(line), f)) {
         char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
-        char* tab = strchr(line, '\t');
-        if (!tab) continue;
-        *tab = '\0';
-        const char* folder = line;
-        const char* owner = tab + 1;
+        // Tokenize by tabs; support legacy 2-field lines.
+        char* p = line;
+        char* f1 = strsep(&p, "\t");
+        char* f2 = strsep(&p, "\t");
+        char* f3 = strsep(&p, "\t");
+        char* f4 = strsep(&p, "\t");
+        if (!f1 || !f2) continue;
+        const char* folder = f1;
+        const char* owner = f2;
+        const char* created = (f3 && *f3) ? f3 : "-";
+        const char* lastacc = (f4 && *f4) ? f4 : created;
         if (folder_count < (int)(sizeof(folder_names)/sizeof(folder_names[0]))) {
             strncpy(folder_names[folder_count], folder, sizeof(folder_names[folder_count])-1);
             folder_names[folder_count][sizeof(folder_names[folder_count])-1] = '\0';
             strncpy(folder_owners[folder_count], owner, sizeof(folder_owners[folder_count])-1);
             folder_owners[folder_count][sizeof(folder_owners[folder_count])-1] = '\0';
+            strncpy(folder_created[folder_count], created, sizeof(folder_created[folder_count])-1);
+            folder_created[folder_count][sizeof(folder_created[folder_count])-1] = '\0';
+            strncpy(folder_last_access[folder_count], lastacc, sizeof(folder_last_access[folder_count])-1);
+            folder_last_access[folder_count][sizeof(folder_last_access[folder_count])-1] = '\0';
             folder_count++;
         }
     }
@@ -1064,7 +1084,10 @@ void do_view(ClientInfo* ci, char** args) {
     // Output
     send_line(ci->socket_fd, KW_RES_DATA_START "\n");
     if (detailed) {
-        send_line(ci->socket_fd, "Filename\tWords\tChars\tLast Access Time\tOwner\n");
+        /* Fixed-width columns with vertical separators.
+           Size(KB) now shown with two decimals (bytes/1024.0). */
+        send_line(ci->socket_fd, "Filename                       | Words | Chars | Size(KB)   | Created             | Last Access Time     | Owner\n");
+        send_line(ci->socket_fd, "------------------------------ | ------ | ------ | ---------- | ------------------- | ------------------- | ----------------\n");
     }
     for (int i = 0; i < count; ++i) {
         if (!detailed) {
@@ -1082,8 +1105,21 @@ void do_view(ClientInfo* ci, char** args) {
                 (void)fetch_stats_from_ss(list[i].ss, list[i].name, &fs);
                 pthread_mutex_unlock(&list[i].ss->socket_lock);
             }
+            char fname_buf[31]; char owner_buf[17];
+            /* Truncate and pad filename (30 chars) and owner (16 chars) */
+            snprintf(fname_buf, sizeof(fname_buf), "%-30.30s", list[i].name);
+            snprintf(owner_buf, sizeof(owner_buf), "%-16.16s", list[i].owner);
+            /* Compute size in KB as floating point with two decimals */
+            char sizekb[16] = "-";
+            if (fs.sizeb[0]) {
+                double bytes = atof(fs.sizeb);
+                double kb = bytes / 1024.0;
+                snprintf(sizekb, sizeof(sizekb), "%10.3f", kb);
+            } else {
+                snprintf(sizekb, sizeof(sizekb), "%10s", "-");
+            }
             char out[256];
-            snprintf(out, sizeof(out), "%s\t%s\t%s\t%s\t%s\n", list[i].name, fs.words, fs.chars_, fs.atime, list[i].owner);
+            snprintf(out, sizeof(out), "%s | %-6.6s | %-6.6s | %-10.10s | %-19.19s | %-19.19s | %s\n", fname_buf, fs.words, fs.chars_, sizekb, fs.created[0]?fs.created:"-", fs.atime[0]?fs.atime:"-", owner_buf);
             send_line(ci->socket_fd, out);
         }
     }
@@ -1389,6 +1425,11 @@ void do_createfolder(ClientInfo* ci, char** args) {
     if (!exists && folder_count < (int)(sizeof(folder_names)/sizeof(folder_names[0]))) {
         strncpy(folder_names[folder_count], norm, sizeof(folder_names[folder_count])-1); folder_names[folder_count][sizeof(folder_names[folder_count])-1] = '\0';
         strncpy(folder_owners[folder_count], ci->username, sizeof(folder_owners[folder_count])-1); folder_owners[folder_count][sizeof(folder_owners[folder_count])-1] = '\0';
+        // Timestamp creation
+        time_t now = time(NULL); struct tm tmv; localtime_r(&now, &tmv);
+        strftime(folder_created[folder_count], sizeof(folder_created[folder_count]), "%Y-%m-%d %H:%M:%S", &tmv);
+        strncpy(folder_last_access[folder_count], folder_created[folder_count], sizeof(folder_last_access[folder_count])-1);
+        folder_last_access[folder_count][sizeof(folder_last_access[folder_count])-1] = '\0';
         folder_count++;
     }
     pthread_mutex_unlock(&folder_mutex);
@@ -1402,13 +1443,63 @@ void do_listfolders(ClientInfo* ci, char** args) {
     int detailed = (strcmp(flag, "-l") == 0 || strcmp(flag, "-al") == 0);
     pthread_mutex_lock(&folder_mutex);
     send_line(ci->socket_fd, KW_RES_DATA_START "\n");
-    if (detailed) send_line(ci->socket_fd, "Folder\tOwner\n");
+    int owned_count = 0;
+    for (int i = 0; i < folder_count; ++i) { if (strcmp(folder_owners[i], ci->username) == 0) owned_count++; }
+    // Build list of indices matching filter, then sort alphabetically
+    int idxs[1000]; int sel_count = 0;
     for (int i = 0; i < folder_count; ++i) {
         if (!all && strcmp(folder_owners[i], ci->username) != 0) continue;
-        if (!detailed) {
-            char line[256]; snprintf(line, sizeof(line), "--> %s\n", folder_names[i]); send_line(ci->socket_fd, line);
+        idxs[sel_count++] = i;
+    }
+    if (sel_count > 1) { qsort(idxs, sel_count, sizeof(int), cmp_folder_indices); }
+    if (!detailed) {
+        if (sel_count == 0 && owned_count == 0) {
+            send_line(ci->socket_fd, "No folders found!\n");
         } else {
-            char out[256]; snprintf(out, sizeof(out), "%s\t%s\n", folder_names[i], folder_owners[i]); send_line(ci->socket_fd, out);
+            for (int k = 0; k < sel_count; ++k) {
+                int i = idxs[k];
+                char line[256]; snprintf(line, sizeof(line), "--> %s\n", folder_names[i]); send_line(ci->socket_fd, line);
+                time_t now = time(NULL); struct tm tmv; localtime_r(&now, &tmv);
+                strftime(folder_last_access[i], sizeof(folder_last_access[i]), "%Y-%m-%d %H:%M:%S", &tmv);
+            }
+            if (sel_count == 0 && owned_count > 0) {
+                // Filter removed all due to 'all' flag false and ownership mismatch
+                send_line(ci->socket_fd, "No folders found!\n");
+            }
+        }
+    } else {
+        send_line(ci->socket_fd, "Foldername                  | Owner            | Files | Created             | Last Access Time     | Size(KB)\n");
+        send_line(ci->socket_fd, "--------------------------- | ---------------- | ----- | ------------------- | ------------------- | ---------\n");
+        for (int k = 0; k < sel_count; ++k) {
+            int i = idxs[k];
+            int file_count = 0; double total_bytes = 0.0;
+            pthread_mutex_lock(&file_map_mutex);
+            for (int j = 0; j < file_map_count; ++j) {
+                const char* fname = file_map_names[j];
+                if (strncmp(fname, folder_names[i], strlen(folder_names[i])) == 0) {
+                    file_count++;
+                    int fi = file_index_by_name(fname);
+                    StorageServerInfo* ss = (fi >= 0) ? file_map[fi].ss : NULL;
+                    if (ss) {
+                        FileStats fs; memset(&fs, 0, sizeof(fs));
+                        pthread_mutex_lock(&ss->socket_lock);
+                        fetch_stats_from_ss(ss, fname, &fs);
+                        pthread_mutex_unlock(&ss->socket_lock);
+                        if (fs.sizeb[0]) total_bytes += atof(fs.sizeb);
+                    }
+                }
+            }
+            pthread_mutex_unlock(&file_map_mutex);
+            double size_kb = total_bytes / 1024.0;
+            char folder_buf[28]; snprintf(folder_buf, sizeof(folder_buf), "%-27.27s", folder_names[i]);
+            char owner_buf[17]; snprintf(owner_buf, sizeof(owner_buf), "%-16.16s", folder_owners[i]);
+            time_t now = time(NULL); struct tm tmv; localtime_r(&now, &tmv);
+            strftime(folder_last_access[i], sizeof(folder_last_access[i]), "%Y-%m-%d %H:%M:%S", &tmv);
+            char line[300]; snprintf(line, sizeof(line), "%s | %s | %-5d | %-19.19s | %-19.19s | %9.3f\n", folder_buf, owner_buf, file_count, folder_created[i][0]?folder_created[i]:"-", folder_last_access[i][0]?folder_last_access[i]:"-", size_kb);
+            send_line(ci->socket_fd, line);
+        }
+        if (sel_count == 0) {
+            send_line(ci->socket_fd, "(No folders)\n");
         }
     }
     send_line(ci->socket_fd, KW_RES_DATA_END "\n");
@@ -1515,7 +1606,10 @@ void do_viewfolder(ClientInfo* ci, char** args) {
     pthread_mutex_unlock(&file_map_mutex);
 
     send_line(ci->socket_fd, KW_RES_DATA_START "\n");
-    if (detailed) send_line(ci->socket_fd, "Filename\tWords\tChars\tLast Access Time\tOwner\n");
+    if (detailed) {
+        send_line(ci->socket_fd, "Filename                       | Words | Chars | Size(KB)   | Created             | Last Access Time     | Owner\n");
+        send_line(ci->socket_fd, "------------------------------ | ------ | ------ | ---------- | ------------------- | ------------------- | ----------------\n");
+    }
     for (int i = 0; i < count; ++i) {
         if (!detailed) {
             char line[256]; snprintf(line, sizeof(line), "--> %s\n", list[i].name); send_line(ci->socket_fd, line);
@@ -1525,7 +1619,12 @@ void do_viewfolder(ClientInfo* ci, char** args) {
             strncpy(fs.chars_, "-", sizeof(fs.chars_)-1); fs.chars_[sizeof(fs.chars_)-1] = '\0';
             strncpy(fs.atime, "-", sizeof(fs.atime)-1); fs.atime[sizeof(fs.atime)-1] = '\0';
             if (list[i].ss) { pthread_mutex_lock(&list[i].ss->socket_lock); (void)fetch_stats_from_ss(list[i].ss, list[i].name, &fs); pthread_mutex_unlock(&list[i].ss->socket_lock); }
-            char out[256]; snprintf(out, sizeof(out), "%s\t%s\t%s\t%s\t%s\n", list[i].name, fs.words, fs.chars_, fs.atime, list[i].owner[0]?list[i].owner:"-");
+            char fname_buf[31]; char owner_buf[17];
+            snprintf(fname_buf, sizeof(fname_buf), "%-30.30s", list[i].name);
+            snprintf(owner_buf, sizeof(owner_buf), "%-16.16s", list[i].owner[0]?list[i].owner:"-");
+            char sizekb[16] = "-";
+            if (fs.sizeb[0]) { double bytes = atof(fs.sizeb); double kb = bytes/1024.0; snprintf(sizekb, sizeof(sizekb), "%10.2f", kb); } else { snprintf(sizekb, sizeof(sizekb), "%10s", "-"); }
+            char out[256]; snprintf(out, sizeof(out), "%s | %-6.6s | %-6.6s | %-10.10s | %-19.19s | %-19.19s | %s\n", fname_buf, fs.words, fs.chars_, sizekb, fs.created[0]?fs.created:"-", fs.atime[0]?fs.atime:"-", owner_buf);
             send_line(ci->socket_fd, out);
         }
     }

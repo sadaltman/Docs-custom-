@@ -73,7 +73,20 @@ You'll be prompted for a username. Then use the shell-like interface:
   - REVERT <filename> <tag>
 
 - Misc
+  - EASTEREGG (Don't miss out the surprise!)
   - exit
+
+### HELP Command
+
+Type `HELP` at the client prompt to display a concise reference of all available commands grouped by category (Core, Access Control, Folders, Checkpoints, Misc). It also reminds you that sentence and word indices are 0-based, and shows the columns present in detailed listings.
+
+Detailed VIEW / VIEWFOLDER columns in `-l` / `-al` modes:
+
+```
+Filename                       | Words | Chars | Size(KB) | Created             | Last Access Time     | Owner
+```
+
+Size(KB) is displayed as bytes / 1024.0 with two decimal places. Created and Last Access times are timestamp strings as recorded by the servers.
 
 ## Protocol highlights (client side)
 
@@ -149,3 +162,98 @@ This client prints server messages as received and handles multi-chunk data corr
 - On startup/registration, each Storage Server advertises every file with its OWNER and ACLs to the Name Server. The Name Server rebuilds both the file location map and in-memory ACLs from these announcements.
 - When you change permissions via `ADDACCESS` or `REMACCESS`, the Name Server updates its in-memory ACL and also instructs the Storage Server to persist the change to the `.meta` file.
 - Users currently exist only in Name Server memory (ephemeral). Files and ACLs persist on disk at the Storage Server.
+
+## Assumptions
+
+This section documents key architectural decisions and implementation choices in the codebase:
+
+### 1. Indexing Convention
+- **Sentence numbers and word indices use 0-based indexing** throughout the system. When issuing a WRITE command like `WRITE file.txt 0`, you are targeting sentence 0 (the first sentence). Similarly, word updates use `<word_index> <content>` where index 0 is the first word.
+
+### 2. Data Directory Structure
+- **Storage Servers use a `<data_dir>` path specified at startup** (4th command-line argument: `./storageserver <ns_ip> <ns_port> <client_listen_port> <data_dir>`).
+- Common convention: `./data` as the data directory, containing:
+  - `<data_dir>/files/` — actual file content, plus `.tmp` (during write) and `.undo` (for single-level undo)
+  - `<data_dir>/meta/` — `.meta` files storing owner and ACL (read/write user lists)
+  - `<data_dir>/checkpoints/` — subdirectories mirroring folder hierarchy with `<tag>.ckpt` snapshot files
+- Folder hierarchies under `files/` and `meta/` mirror each other, e.g., `files/f1/a.txt` and `meta/f1/a.txt.meta`.
+
+### 3. Storage Model and Replication
+- **Single-copy storage**: Each file is stored on exactly one Storage Server. There is no replication or backup SS in the current implementation.
+- File location is cached in the Name Server's LRU (128 entries) to speed up lookups (`lru_get`, `lru_put` in `nameserver.c`).
+- A simple hashmap (`hm_get`) maps filenames to indices in the `file_map` and `file_meta_map` arrays.
+
+### 4. User Persistence
+- **Users are ephemeral** (in-memory only at the Name Server). The `users.meta` file persists usernames on disk (`save_users`, `load_users`), so user accounts survive NS restarts.
+- However, no password or authentication data is stored; usernames are accepted as-is at client login.
+
+### 5. Threading and Concurrency
+- **Per-connection threads**: Both Name Server and Storage Server spawn a new thread (`pthread_create`) for each accepted client or SS connection.
+- **No thread pool** for handling concurrent requests; each request runs synchronously in its own thread.
+- **EXEC command blocks** the client-handling thread until the script completes (no timeout or background execution).
+- Mutexes protect shared data structures (file maps, ACL metadata, lock lists, LRU cache).
+
+### 6. Protocol Markers
+- **No explicit `DATA_STOP` packet**. Data streaming uses delimiters `RES_DATA_END` (for READ/INFO/VIEWCHECKPOINT) and `DATA_STREAM_END` (for STREAM word-by-word output).
+- The client and Name Server parse responses until these markers are found, then stop reading.
+
+### 7. ACL Checking
+- **No ACL caching**: Access checks (`user_has_read`, `user_has_write` in `nameserver.c`) iterate over ACL arrays every time. O(n) lookup per permission check, not O(1).
+- Owner always has full read-write access; explicit ACL lists are checked only for non-owners.
+
+### 8. Write Protocol and Sentence Locking
+- **Sentence-level locking**: A WRITE session locks a single sentence at the Storage Server. The SS tracks active locks in `g_active_locks[]` and blocks overlapping WRITE attempts.
+- **Write staging**: Updates are accumulated in memory during the session, written to `.tmp` on `ETIRW`, then atomically renamed to the real file.
+- **Single-level undo**: The original sentence is backed up to `.undo` before overwrite. Only the last change can be undone (no multi-level undo history).
+- **Sentence re-segmentation**: After `ETIRW`, the updated sentence is re-split into sentences if periods/delimiters are inserted, so sentence boundaries are recomputed.
+
+### 9. Disconnect Handling
+- **No mid-WRITE cleanup**: If a client disconnects during a WRITE session without sending `ETIRW`, the lock remains until the Storage Server restarts or another write attempt clears stale locks.
+- Clients must complete the WRITE protocol or restart the SS to release abandoned locks.
+
+### 10. Packet Loss and Retries
+- **No packet loss detection or retry mechanism**. The system assumes reliable TCP delivery. If a packet is lost or corrupted (rare in TCP), the client/server may hang waiting for a marker.
+
+### 11. Storage Server Registration
+- **Fixed 4096-byte buffer** for SS registration messages. Each file and its metadata are announced in a single batch.
+- If the list of files exceeds 4096 bytes, registration will be truncated (not chunked). Large file sets may require increasing `BUF_CMD` or implementing chunked streaming.
+
+### 12. Name Server Failure Handling
+- **No NM (Name Server) crash recovery or leader election**. If the Name Server goes down, all clients lose the directory service and cannot locate files.
+- Folder registry (`folders.meta`) is persisted on disk and reloaded on NS restart, so folder information survives restarts.
+
+### 13. Delete and Lock Enforcement
+- **DELETE does not check sentence locks** at the Storage Server. If a file is being written, DELETE may succeed and remove the file or `.undo` backup concurrently.
+- There is no explicit lock check before DELETE; race conditions may occur.
+
+### 14. UNDO Permission Enforcement
+- **UNDO currently does not enforce write permission** at the Storage Server. Any user can attempt UNDO if they know the filename.
+- The Name Server's `do_undo` does check write access before forwarding the UNDO request to the SS.
+
+### 15. Libraries and Portability
+- **POSIX-only libraries**: Code uses `<pthread.h>`, `<sys/socket.h>`, `<arpa/inet.h>`, `<dirent.h>`, `<sys/stat.h>`, etc. Designed for Linux/Unix environments only.
+- Not portable to Windows without a compatibility layer (e.g., Cygwin, WSL).
+
+### 16. Folder and File Sorting
+- **LISTFOLDERS output is sorted alphabetically** by folder name using `qsort` with a static comparator (`cmp_folder_names`).
+- VIEW and VIEWFOLDER listings maintain registration order (first-come-first-served) unless the user manually sorts.
+
+### 17. Size Reporting Precision
+- **Size(KB) for files**: Displayed with 2 decimal places (`%.2f`) as `bytes / 1024.0`.
+- **Size(KB) for folders**: Sum of all file sizes in the folder, displayed with 3 decimal places (`%.3f`) for finer granularity.
+
+### 18. Timestamps in Metadata
+- **Creation Time and Last Access Time** are recorded as strings (e.g., `2025-01-15 10:30:45`) by `get_current_time()` at the Name Server.
+- **Last Modified Time (mtime)** exists in `FileStats` structure but is not displayed in VIEW listings (gap identified in TA compliance analysis).
+
+### 19. Checkpoint Versioning
+- **No automatic version increment**. Each checkpoint requires an explicit unique tag (e.g., `v1`, `v2`).
+- Duplicate tags will overwrite the previous checkpoint file.
+
+### 20. Error Responses
+- **RES_ERROR format**: Error messages are sent as `RES_ERROR <description>` followed by a newline.
+- Clients display errors verbatim; no error codes or structured error handling.
+
+---
+
+These assumptions document the implementation as-is and may differ from strict specification requirements. They reflect design trade-offs for simplicity, POSIX-only targets, and prototype-level robustness.

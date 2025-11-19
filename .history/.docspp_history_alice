@@ -1,0 +1,129 @@
+ADDACCESS -R acl1.txt charlie
+REMACCESS acl4.txt bob
+CREATE d.txt
+DELETE d.txt
+DELETE del1.txt
+DELETE ghost_missing.txt
+STREAM stream_test.txt
+STREAM sno.txt
+STREAM ghost_missing.txt
+CREATE u.txt
+WRITE u.txt 0
+UNDO u.txt
+WRITE undo_multi.txt 0
+1 Two.
+ETIRW
+WRITE undo_multi.txt 0
+1 Three.
+ETIRW
+UNDO undo_multi.txt
+UNDO un_nohist.txt
+EXEC script1.sh
+EXEC ex2.sh
+EXEC exnp.sh
+LIST
+READ unicode.txt
+CREATE rseq.txt
+WRITE rseq.txt 0
+READ rseq.txt
+DELETE rseq.txt
+CREATE test1.txt
+CREATE test_dup.txt
+CREATE read_t.txt
+READ read_t.txt
+CREATE wfile.txt
+WRITE wfile.txt 0
+CREATE acc.txt
+ADDACCESS -R acc.txt bob
+CREATE del_me.txt
+DELETE del_me.txt
+CREATE stream_t.txt
+STREAM stream_t.txt
+CREATE u.txt
+WRITE u.txt 0
+UNDO u.txt
+EXEC exec1.sh
+CREATE test1.txt
+CREATE test_dup.txt
+CREATE read_t.txt
+READ read_t.txt
+CREATE wfile.txt
+WRITE wfile.txt 0
+0 Hi
+ETIRW
+CREATE acc.txt
+ADDACCESS -R acc.txt bob
+CREATE del_me.txt
+DELETE del_me.txt
+CREATE stream_t.txt
+STREAM stream_t.txt
+CREATE u.txt
+WRITE u.txt 0
+0 Hi
+ETIRW
+UNDO u.txt
+EXEC exec1.sh
+CREATE test1.txt
+CREATE test_dup.txt
+CREATE
+CREATE read_t.txt
+READ read_t.txt
+READ read_missing.txt
+CREATE read_t.txt
+READ read_t.txt
+CREATE wfile.txt
+WRITE wfile.txt 0
+0 Hi
+ETIRW
+CREATE wfile.txt
+WRITE wfile.txt 0
+3 D
+ETIRW
+CREATE wfile.txt
+WRITE wfile.txt 0
+999 boom
+ETIRW
+CREATE wmult.txt
+WRITE wmult.txt 0
+CREATE acc.txt
+ADDACCESS -R acc.txt bob
+CREATE acl1.txt
+ADDACCESS -R acl1.txt bob
+REMACCESS acl1.txt bob
+CREATE del_me.txt
+DELETE del_me.txt
+DELETE del_missing.txt
+CREATE stream_t.txt
+STREAM stream_t.txt
+CREATE stream_p.txt
+STREAM stream_p.txt
+STREAM ghost_missing.txt
+CREATE u.txt
+WRITE u.txt 0
+0 Hi
+ETIRW
+UNDO u.txt
+CREATE un_nohist.txt
+UNDO un_nohist.txt
+CREATE info_test.txt
+INFO info_test.txt
+INFO ghost_missing.txt
+VIEW -al
+LIST
+CREATE moved.txt
+CREATEFOLDER f1
+MOVE moved.txt f1
+VIEWFOLDER f1
+MOVE ghost_missing.txt f1
+CREATEFOLDER f1
+CREATEFOLDER f2
+LISTFOLDERS -a
+CREATE cp_t.txt
+CHECKPOINT cp_t.txt v1
+LISTCHECKPOINTS cp_t.txt
+VIEWCHECKPOINT cp_t.txt v1
+REVERT cp_t.txt v1
+CREATE exec1.sh
+EXEC exec1.sh
+EXEC exec_missing.sh
+

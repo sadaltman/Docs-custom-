@@ -1,516 +1,231 @@
-[2025-11-12 12:30:03] Name Server listening...
-[2025-11-12 12:30:06] SS REGISTER from 127.0.0.1:53728 fd=4
-[2025-11-12 12:30:06] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-12 12:30:07] SS registration complete.
-[2025-11-12 12:30:07] SS registration thread exiting (handover to request handlers).
+[2025-11-19 21:53:38] Name Server listening...
+[2025-11-19 21:53:42] SS REGISTER from 127.0.0.1:58118 fd=4
+[2025-11-19 21:53:42] SS connected: 127.0.0.1:8083 fd=4
+[2025-11-19 21:53:42] SS registration complete.
+[2025-11-19 21:53:42] SS registration thread exiting (handover to request handlers).
 
-[2025-11-12 12:30:11] Client REGISTER from 127.0.0.1:53738 fd=5
-[2025-11-12 12:30:11] Client connected: sahaj fd=5
-[2025-11-12 12:30:14] Received from sahaj: REQ_LISTFOLDERS sahaj NULL
+[2025-11-19 21:53:48] Client REGISTER from 127.0.0.1:58132 fd=5
+[2025-11-19 21:53:48] Client connected: meet27 fd=5
+[2025-11-19 21:53:59] Received from meet27: REQ_VIEW meet27 -al
 
-[2025-11-12 12:30:19] Received from sahaj: REQ_VIEWFOLDER sahaj hello2 NULL
+[2025-11-19 21:53:59] NS->SS REQ_STATS meet883.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS meet883.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS ahahahahkahkhja.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS ahahahahkahkhja.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS wmult.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS wmult.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS ajksjkajs.txtT
+[2025-11-19 21:53:59] NS<-SS REQ_STATS ajksjkajs.txtT done
+[2025-11-19 21:53:59] NS->SS REQ_STATS stream_t.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS stream_t.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS my-file_2025.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS my-file_2025.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS secret.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS secret.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS hello.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS hello.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS ghost.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS ghost.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS jainam.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS jainam.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS kavishtest.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS kavishtest.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS AS.TXT
+[2025-11-19 21:53:59] NS<-SS REQ_STATS AS.TXT done
+[2025-11-19 21:53:59] NS->SS REQ_STATS aksjlaksjl.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS aksjlaksjl.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS lm.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS lm.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS script1.sh
+[2025-11-19 21:53:59] NS<-SS REQ_STATS script1.sh done
+[2025-11-19 21:53:59] NS->SS REQ_STATS un_nohist.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS un_nohist.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS j.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS j.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS stream_test.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS stream_test.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS m.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS m.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS asoasas.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS asoasas.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS f1/moved.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS f1/moved.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS exec1.sh
+[2025-11-19 21:53:59] NS<-SS REQ_STATS exec1.sh done
+[2025-11-19 21:53:59] NS->SS REQ_STATS ex2.sh
+[2025-11-19 21:53:59] NS<-SS REQ_STATS ex2.sh done
+[2025-11-19 21:53:59] NS->SS REQ_STATS LMAO.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS LMAO.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS LMAOO.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS LMAOO.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS meet884.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS meet884.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS k.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS k.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS myfile2.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS myfile2.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS meet27cant.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS meet27cant.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS acc.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS acc.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS story.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS story.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS wfile.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS wfile.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS mkmkm.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS mkmkm.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS new.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS new.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS hello2/marco.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS hello2/marco.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS hello2/nee.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS hello2/nee.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS hj.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS hj.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS FGH.TXT
+[2025-11-19 21:53:59] NS<-SS REQ_STATS FGH.TXT done
+[2025-11-19 21:53:59] NS->SS REQ_STATS read_t.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS read_t.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS kmkansjhas.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS kmkansjhas.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS new4.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS new4.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS bob_private.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS bob_private.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS winv.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS winv.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS info_noacc.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS info_noacc.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS sno.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS sno.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS wins.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS wins.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS kl.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS kl.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS haksas.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS haksas.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS check.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS check.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS meet88can.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS meet88can.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS unicode.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS unicode.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS info_test.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS info_test.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS meet881.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS meet881.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS jkjkjkjakjsa.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS jkjkjkjakjsa.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS acl1.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS acl1.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS read_test.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS read_test.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS check1.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS check1.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS empty.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS empty.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS test_dup.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS test_dup.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS stream_p.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS stream_p.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS logworks.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS logworks.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS n.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS n.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS james.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS james.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS exnp.sh
+[2025-11-19 21:53:59] NS<-SS REQ_STATS exnp.sh done
+[2025-11-19 21:53:59] NS->SS REQ_STATS hello/a.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS hello/a.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS kjkajksjkajbshjagsj.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS kjkajksjkajbshjagsj.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS meet27ssss.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS meet27ssss.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS jkjkjkjakjsa.tx
+[2025-11-19 21:53:59] NS<-SS REQ_STATS jkjkjkjakjsa.tx done
+[2025-11-19 21:53:59] NS->SS REQ_STATS test1_dup.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS test1_dup.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS h.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS h.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS cp_t.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS cp_t.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS l.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS l.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS new3.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS new3.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS a.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS a.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS new1.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS new1.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS y.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS y.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS myfile1.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS myfile1.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS u.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS u.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS race.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS race.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS file1.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS file1.txt done
+[2025-11-19 21:53:59] NS->SS REQ_STATS undo_multi.txt
+[2025-11-19 21:53:59] NS<-SS REQ_STATS undo_multi.txt done
+[2025-11-19 21:54:14] Received from meet27: REQ_LISTFOLDERS meet27 -al
 
-[2025-11-12 12:30:19] Received from sahaj: REQ_VIEWFOLDER sahaj hello2 NULL
+[2025-11-19 21:54:14] NS->SS REQ_STATS f1/moved.txt
+[2025-11-19 21:54:14] NS<-SS REQ_STATS f1/moved.txt done
+[2025-11-19 21:54:14] NS->SS REQ_STATS hello/a.txt
+[2025-11-19 21:54:14] NS<-SS REQ_STATS hello/a.txt done
+[2025-11-19 21:54:14] NS->SS REQ_STATS hello2/marco.txt
+[2025-11-19 21:54:14] NS<-SS REQ_STATS hello2/marco.txt done
+[2025-11-19 21:54:14] NS->SS REQ_STATS hello2/nee.txt
+[2025-11-19 21:54:14] NS<-SS REQ_STATS hello2/nee.txt done
+[2025-11-19 21:59:50] Received from meet27: REQ_VIEW meet27 NULL
 
-[2025-11-12 12:48:46] Name Server listening...
-[2025-11-12 12:48:55] SS REGISTER from 127.0.0.1:59676 fd=4
-[2025-11-12 12:48:55] SS connected: 127.0.0.1:6005 fd=4
-[2025-11-12 12:48:56] SS registration complete.
-[2025-11-12 12:48:56] SS registration thread exiting (handover to request handlers).
+[2025-11-19 21:59:53] Received from meet27: REQ_VIEW meet27 -l
 
-[2025-11-12 12:52:14] Client REGISTER from 127.0.0.1:44892 fd=5
-[2025-11-12 12:52:14] Client connected: alice fd=5
-[2025-11-12 12:52:14] Received from alice: REQ_CREATE alice testc.txt
+[2025-11-19 21:59:53] NS->SS REQ_STATS LMAOO.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS LMAOO.txt done
+[2025-11-19 21:59:53] NS->SS REQ_STATS myfile2.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS myfile2.txt done
+[2025-11-19 21:59:53] NS->SS REQ_STATS meet27cant.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS meet27cant.txt done
+[2025-11-19 21:59:53] NS->SS REQ_STATS new4.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS new4.txt done
+[2025-11-19 21:59:53] NS->SS REQ_STATS check1.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS check1.txt done
+[2025-11-19 21:59:53] NS->SS REQ_STATS logworks.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS logworks.txt done
+[2025-11-19 21:59:53] NS->SS REQ_STATS meet27ssss.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS meet27ssss.txt done
+[2025-11-19 21:59:53] NS->SS REQ_STATS myfile1.txt
+[2025-11-19 21:59:53] NS<-SS REQ_STATS myfile1.txt done
+[2025-11-19 22:00:02] Received from meet27: REQ_LOCATION meet27 myfile2.txt READ
 
-[2025-11-12 12:52:14] NS->SS CMD_CREATE testc.txt owner=alice
-[2025-11-12 12:52:14] Received from alice: REQ_CHECKPOINT alice testc.txt v1
+[2025-11-19 22:00:02] LOCATION HIT: myfile2.txt
 
-[2025-11-12 12:52:14] Received from alice: REQ_LISTCHECKPOINTS alice testc.txt
+[2025-11-19 22:00:24] Received from meet27: REQ_LOCATION meet27 myfile2.txt READ
 
-[2025-11-12 12:52:14] Received from alice: REQ_VIEWCHECKPOINT alice testc.txt v1
+[2025-11-19 22:00:24] LOCATION HIT: myfile2.txt
 
-[2025-11-12 12:52:14] Received from alice: REQ_REVERTCHECKPOINT alice testc.txt v1
+[2025-11-19 22:00:37] Received from meet27: REQ_LOCATION meet27 myfile1.txt READ
 
-[2025-11-12 12:52:14] Client disconnected: alice fd=5
-[2025-11-12 12:55:10] Client REGISTER from 127.0.0.1:47638 fd=6
-[2025-11-12 12:55:10] Client connected: alice fd=6
-[2025-11-12 12:55:10] Received from alice: REQ_CREATE alice testc.txt
+[2025-11-19 22:00:37] LOCATION HIT: myfile1.txt
 
-[2025-11-12 12:55:10] NS->SS CMD_CREATE testc.txt owner=alice
-[2025-11-14 18:24:49] Name Server listening...
-[2025-11-14 18:25:06] SS REGISTER from 127.0.0.1:37308 fd=4
-[2025-11-14 18:25:06] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:25:06] SS registration complete.
-[2025-11-14 18:25:06] SS registration thread exiting (handover to request handlers).
+[2025-11-19 22:00:56] Received from meet27: REQ_LOCATION meet27 logworks.txt READ
 
-[2025-11-14 18:25:23] Client REGISTER from 127.0.0.1:45742 fd=5
-[2025-11-14 18:25:23] Client connected: sahaj fd=5
-[2025-11-14 18:25:32] Received from sahaj: REQ_LIST_USERS sahaj
+[2025-11-19 22:00:56] LOCATION HIT: logworks.txt
 
-[2025-11-14 18:25:35] Client disconnected: sahaj fd=5
-[2025-11-14 18:25:40] Name Server listening...
-[2025-11-14 18:25:43] SS REGISTER from 127.0.0.1:34484 fd=4
-[2025-11-14 18:25:43] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:25:43] SS registration complete.
-[2025-11-14 18:25:43] SS registration thread exiting (handover to request handlers).
+[2025-11-19 22:01:04] Received from meet27: REQ_LOCATION meet27 new4.txt READ
 
-[2025-11-14 18:25:47] Client REGISTER from 127.0.0.1:46102 fd=5
-[2025-11-14 18:25:47] Client connected: james fd=5
-[2025-11-14 18:25:49] Received from james: REQ_LIST_USERS james
+[2025-11-19 22:01:04] LOCATION HIT: new4.txt
 
-[2025-11-14 18:25:51] Received from james: REQ_VIEW james -al
+[2025-11-19 22:01:08] Received from meet27: REQ_LOCATION meet27 new4.txt READ
 
-[2025-11-14 18:25:51] NS->SS REQ_STATS j.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS j.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS kl.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS kl.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS new.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS new.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS testing.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS testing.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS a.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS a.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS test.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS test.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS hello.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS hello.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS kavishtest.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS kavishtest.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS k.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS k.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS FGH.TXT
-[2025-11-14 18:25:51] NS<-SS REQ_STATS FGH.TXT done
-[2025-11-14 18:25:51] NS->SS REQ_STATS lm.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS lm.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS m.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS m.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS LMAO.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS LMAO.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS check.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS check.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS myfile1.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS myfile1.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS kmkansjhas.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS kmkansjhas.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS n.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS n.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS y.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS y.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS myfile2.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS myfile2.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS check1.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS check1.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS james.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS james.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS aksjlaksjl.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS aksjlaksjl.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS ghost.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS ghost.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS LMAOO.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS LMAOO.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS hj.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS hj.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS haksas.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS haksas.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS jainam.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS jainam.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS h.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS h.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS asoasas.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS asoasas.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS hello/a.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS hello/a.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS mkmkm.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS mkmkm.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS hello2/nee.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS hello2/nee.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS hello2/marco.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS hello2/marco.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS AS.TXT
-[2025-11-14 18:25:51] NS<-SS REQ_STATS AS.TXT done
-[2025-11-14 18:25:51] NS->SS REQ_STATS l.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS l.txt done
-[2025-11-14 18:25:51] NS->SS REQ_STATS logworks.txt
-[2025-11-14 18:25:51] NS<-SS REQ_STATS logworks.txt done
-[2025-11-14 18:26:01] Client disconnected: james fd=5
-[2025-11-14 18:30:43] Name Server listening...
-[2025-11-14 18:30:47] SS REGISTER from 127.0.0.1:53010 fd=4
-[2025-11-14 18:30:47] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:30:47] SS registration complete.
-[2025-11-14 18:30:47] SS registration thread exiting (handover to request handlers).
+[2025-11-19 22:01:08] LOCATION HIT: new4.txt
 
-[2025-11-14 18:30:53] Client REGISTER from 127.0.0.1:53020 fd=5
-[2025-11-14 18:30:53] Client connected: sahaj fd=5
-[2025-11-14 18:30:54] Received from sahaj: REQ_LIST_USERS sahaj
+[2025-11-19 22:01:09] Received from meet27: REQ_LOCATION meet27 new4.txt READ
 
-[2025-11-14 18:31:01] Client disconnected: sahaj fd=5
-[2025-11-14 18:31:11] Client REGISTER from 127.0.0.1:44976 fd=6
-[2025-11-14 18:31:11] Client connected: marco fd=6
-[2025-11-14 18:31:13] Received from marco: REQ_LIST_USERS marco
+[2025-11-19 22:01:09] LOCATION HIT: new4.txt
 
-[2025-11-14 18:31:29] Received from marco: REQ_CREATE marco ajksjkajs.txtT
-
-[2025-11-14 18:31:29] NS->SS CMD_CREATE ajksjkajs.txtT owner=marco
-[2025-11-14 18:31:29] NS<-SS ACK_CREATE raw: ACK_CREATE ajksjkajs.txtT OK
-
-[2025-11-14 18:35:22] Name Server listening...
-[2025-11-14 18:35:30] SS REGISTER from 127.0.0.1:37770 fd=4
-[2025-11-14 18:35:30] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:35:30] SS registration complete.
-[2025-11-14 18:35:30] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 18:35:47] Client REGISTER from 127.0.0.1:34250 fd=5
-[2025-11-14 18:35:47] Client connected: jamal fd=5
-[2025-11-14 18:35:49] Received from jamal: REQ_LIST_USERS jamal
-
-[2025-11-14 18:35:58] Received from jamal: REQ_CREATE jamal a.txt
-
-[2025-11-14 18:36:17] Client disconnected: jamal fd=5
-[2025-11-14 18:38:50] Name Server listening...
-[2025-11-14 18:38:53] SS REGISTER from 127.0.0.1:35040 fd=4
-[2025-11-14 18:38:53] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:38:53] SS registration complete.
-[2025-11-14 18:38:53] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 18:38:58] Client REGISTER from 127.0.0.1:37098 fd=5
-[2025-11-14 18:38:58] Client connected: kkjk fd=5
-[2025-11-14 18:39:00] Received from kkjk: REQ_LIST_USERS kkjk
-
-[2025-11-14 18:39:11] Received from kkjk: REQ_CREATE kkjk jkjkjkjakjsa.tx
-
-[2025-11-14 18:39:11] NS->SS CMD_CREATE jkjkjkjakjsa.tx owner=kkjk
-[2025-11-14 18:39:11] NS<-SS ACK_CREATE raw: ACK_CREATE jkjkjkjakjsa.tx OK
-
-[2025-11-14 18:39:14] Received from kkjk: REQ_CREATE kkjk jkjkjkjakjsa.txt
-
-[2025-11-14 18:39:14] NS->SS CMD_CREATE jkjkjkjakjsa.txt owner=kkjk
-[2025-11-14 18:39:14] NS<-SS ACK_CREATE raw: ACK_CREATE jkjkjkjakjsa.txt OK
-
-[2025-11-14 18:39:19] Received from kkjk: REQ_VIEW kkjk -al
-
-[2025-11-14 18:39:19] NS->SS REQ_STATS j.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS j.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS kl.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS kl.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS new.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS new.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS testing.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS testing.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS a.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS a.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS test.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS test.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS hello.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS hello.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS kavishtest.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS kavishtest.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS k.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS k.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS FGH.TXT
-[2025-11-14 18:39:19] NS<-SS REQ_STATS FGH.TXT done
-[2025-11-14 18:39:19] NS->SS REQ_STATS lm.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS lm.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS m.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS m.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS LMAO.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS LMAO.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS check.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS check.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS myfile1.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS myfile1.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS kmkansjhas.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS kmkansjhas.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS n.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS n.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS y.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS y.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS myfile2.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS myfile2.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS check1.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS check1.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS james.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS james.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS ajksjkajs.txtT
-[2025-11-14 18:39:19] NS<-SS REQ_STATS ajksjkajs.txtT done
-[2025-11-14 18:39:19] NS->SS REQ_STATS aksjlaksjl.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS aksjlaksjl.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS ghost.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS ghost.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS LMAOO.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS LMAOO.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS hj.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS hj.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS haksas.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS haksas.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS jainam.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS jainam.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS h.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS h.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS asoasas.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS asoasas.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS hello/a.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS hello/a.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS mkmkm.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS mkmkm.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS hello2/nee.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS hello2/nee.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS hello2/marco.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS hello2/marco.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS AS.TXT
-[2025-11-14 18:39:19] NS<-SS REQ_STATS AS.TXT done
-[2025-11-14 18:39:19] NS->SS REQ_STATS l.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS l.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS logworks.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS logworks.txt done
-[2025-11-14 18:39:19] NS->SS REQ_STATS jkjkjkjakjsa.tx
-[2025-11-14 18:39:19] NS<-SS REQ_STATS jkjkjkjakjsa.tx done
-[2025-11-14 18:39:19] NS->SS REQ_STATS jkjkjkjakjsa.txt
-[2025-11-14 18:39:19] NS<-SS REQ_STATS jkjkjkjakjsa.txt done
-[2025-11-14 18:39:23] Client disconnected: kkjk fd=5
-[2025-11-14 18:39:43] Client REGISTER from 127.0.0.1:51340 fd=6
-[2025-11-14 18:39:43] Client connected: jasnlanslkals fd=6
-[2025-11-14 18:42:49] Name Server listening...
-[2025-11-14 18:42:52] SS REGISTER from 127.0.0.1:40642 fd=4
-[2025-11-14 18:42:52] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:42:52] SS registration complete.
-[2025-11-14 18:42:52] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 18:43:01] Client REGISTER from 127.0.0.1:41444 fd=5
-[2025-11-14 18:43:01] Client connected: ruby fd=5
-[2025-11-14 18:43:02] Received from ruby: REQ_LIST_USERS ruby
-
-[2025-11-14 18:43:15] Received from ruby: REQ_CREATE ruby kjkajksjkajbshjagsj.txt
-
-[2025-11-14 18:43:15] NS->SS CMD_CREATE kjkajksjkajbshjagsj.txt owner=ruby
-[2025-11-14 18:43:15] NS<-SS ACK_CREATE raw: ACK_CREATE kjkajksjkajbshjagsj.txt OK
-
-[2025-11-14 18:43:27] Client disconnected: ruby fd=5
-[2025-11-14 18:43:31] Client REGISTER from 127.0.0.1:59812 fd=6
-[2025-11-14 18:43:31] Client connected: sahaj fd=6
-[2025-11-14 18:43:34] Received from sahaj: REQ_LIST_USERS sahaj
-
-[2025-11-14 18:43:35] Received from sahaj: REQ_VIEW sahaj NULL
-
-[2025-11-14 18:43:36] Received from sahaj: REQ_VIEW sahaj -al
-
-[2025-11-14 18:43:36] NS->SS REQ_STATS jkjkjkjakjsa.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS jkjkjkjakjsa.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS j.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS j.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS kl.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS kl.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS new.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS new.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS testing.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS testing.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS a.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS a.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS test.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS test.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS hello.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS hello.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS kavishtest.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS kavishtest.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS k.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS k.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS FGH.TXT
-[2025-11-14 18:43:36] NS<-SS REQ_STATS FGH.TXT done
-[2025-11-14 18:43:36] NS->SS REQ_STATS lm.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS lm.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS jkjkjkjakjsa.tx
-[2025-11-14 18:43:36] NS<-SS REQ_STATS jkjkjkjakjsa.tx done
-[2025-11-14 18:43:36] NS->SS REQ_STATS m.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS m.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS LMAO.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS LMAO.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS check.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS check.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS myfile1.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS myfile1.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS kmkansjhas.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS kmkansjhas.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS n.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS n.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS y.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS y.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS myfile2.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS myfile2.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS check1.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS check1.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS james.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS james.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS ajksjkajs.txtT
-[2025-11-14 18:43:36] NS<-SS REQ_STATS ajksjkajs.txtT done
-[2025-11-14 18:43:36] NS->SS REQ_STATS aksjlaksjl.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS aksjlaksjl.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS ghost.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS ghost.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS LMAOO.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS LMAOO.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS hj.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS hj.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS haksas.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS haksas.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS jainam.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS jainam.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS h.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS h.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS asoasas.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS asoasas.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS hello/a.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS hello/a.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS mkmkm.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS mkmkm.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS hello2/nee.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS hello2/nee.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS hello2/marco.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS hello2/marco.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS AS.TXT
-[2025-11-14 18:43:36] NS<-SS REQ_STATS AS.TXT done
-[2025-11-14 18:43:36] NS->SS REQ_STATS l.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS l.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS logworks.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS logworks.txt done
-[2025-11-14 18:43:36] NS->SS REQ_STATS kjkajksjkajbshjagsj.txt
-[2025-11-14 18:43:36] NS<-SS REQ_STATS kjkajksjkajbshjagsj.txt done
-[2025-11-14 18:43:41] Client disconnected: sahaj fd=6
-[2025-11-14 18:43:48] Client REGISTER from 127.0.0.1:42890 fd=5
-[2025-11-14 18:43:48] Client connected: ruby fd=5
-[2025-11-14 18:43:58] Client disconnected: ruby fd=5
-[2025-11-14 18:44:04] Client REGISTER from 127.0.0.1:40420 fd=6
-[2025-11-14 18:44:04] Client connected: sahaj fd=6
-[2025-11-14 18:44:06] Client disconnected: sahaj fd=6
-[2025-11-14 18:49:54] Name Server listening...
-[2025-11-14 18:49:57] SS REGISTER from 127.0.0.1:58096 fd=4
-[2025-11-14 18:49:57] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:49:57] SS registration complete.
-[2025-11-14 18:49:57] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 18:50:01] Client REGISTER from 127.0.0.1:58108 fd=5
-[2025-11-14 18:50:01] Client connected: kl fd=5
-[2025-11-14 18:50:03] Received from kl: REQ_LIST_USERS kl
-
-[2025-11-14 18:50:05] Received from kl: REQ_LIST_USERS kl
-
-[2025-11-14 18:50:07] Received from kl: REQ_VIEW kl NULL
-
-[2025-11-14 18:50:14] Client disconnected: kl fd=5
-[2025-11-14 18:50:32] Client REGISTER from 127.0.0.1:45850 fd=6
-[2025-11-14 18:50:32] Client connected: sahaj fd=6
-[2025-11-14 18:50:44] Client disconnected: sahaj fd=6
-[2025-11-14 18:50:46] Client REGISTER from 127.0.0.1:45456 fd=5
-[2025-11-14 18:50:46] Client connected: kl fd=5
-[2025-11-14 18:50:51] Client disconnected: kl fd=5
-[2025-11-14 18:55:24] Name Server listening...
-[2025-11-14 18:55:29] SS REGISTER from 127.0.0.1:50792 fd=4
-[2025-11-14 18:55:29] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 18:55:29] SS registration complete.
-[2025-11-14 18:55:29] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 18:55:34] Client REGISTER from 127.0.0.1:50800 fd=5
-[2025-11-14 18:55:34] Client connected: rudy fd=5
-[2025-11-14 18:55:36] Received from rudy: REQ_LIST_USERS rudy
-
-[2025-11-14 18:55:47] Received from rudy: REQ_CREATE rudy ahahahahkahkhja.txt
-
-[2025-11-14 18:55:47] NS->SS CMD_CREATE ahahahahkahkhja.txt owner=rudy
-[2025-11-14 18:55:47] NS<-SS ACK_CREATE raw: ACK_CREATE ahahahahkahkhja.txt OK
-
-[2025-11-14 18:55:49] Client disconnected: rudy fd=5
-[2025-11-14 18:55:55] Client REGISTER from 127.0.0.1:40908 fd=6
-[2025-11-14 18:55:55] Client connected: sahaj fd=6
-[2025-11-14 18:55:56] Received from sahaj: REQ_LIST_USERS sahaj
-
-[2025-11-14 18:55:58] Received from sahaj: REQ_VIEW sahaj NULL
-
-[2025-11-14 18:56:00] Client disconnected: sahaj fd=6
-[2025-11-14 18:56:08] Client REGISTER from 127.0.0.1:41854 fd=5
-[2025-11-14 18:56:08] Client connected: rudy fd=5
-[2025-11-14 18:56:14] Client disconnected: rudy fd=5
-[2025-11-14 18:56:17] Client REGISTER from 127.0.0.1:41860 fd=6
-[2025-11-14 18:56:17] Client connected: sahaj fd=6
-[2025-11-14 18:56:21] Client disconnected: sahaj fd=6
-[2025-11-14 19:02:59] Name Server listening...
-[2025-11-14 19:03:02] SS REGISTER from 127.0.0.1:38496 fd=4
-[2025-11-14 19:03:02] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:03:02] SS registration complete.
-[2025-11-14 19:03:02] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:03:16] Client REGISTER from 127.0.0.1:34300 fd=5
-[2025-11-14 19:03:16] Client connected: sahaj fd=5
-[2025-11-14 19:05:31] Name Server listening...
-[2025-11-14 19:05:34] SS REGISTER from 127.0.0.1:37390 fd=4
-[2025-11-14 19:05:34] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:05:34] SS registration complete.
-[2025-11-14 19:05:34] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:05:40] Client REGISTER from 127.0.0.1:59302 fd=5
-[2025-11-14 19:05:40] Client connected: sahaj fd=5
-[2025-11-14 19:05:43] Received from sahaj: REQ_LIST_USERS sahaj
-
-[2025-11-14 19:17:18] Name Server listening...
-[2025-11-14 19:17:21] SS REGISTER from 127.0.0.1:47888 fd=4
-[2025-11-14 19:17:21] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:17:21] SS registration complete.
-[2025-11-14 19:17:21] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:17:26] Client REGISTER from 127.0.0.1:47900 fd=5
-[2025-11-14 19:17:26] Client connected: sahaj fd=5
-[2025-11-14 19:38:02] Name Server listening...
-[2025-11-14 19:38:05] SS REGISTER from 127.0.0.1:35516 fd=4
-[2025-11-14 19:38:05] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:38:05] SS registration complete.
-[2025-11-14 19:38:05] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:38:10] Client REGISTER from 127.0.0.1:50532 fd=5
-[2025-11-14 19:38:10] Client connected: sahaj fd=5
-[2025-11-14 19:39:29] Client disconnected: sahaj fd=5
-[2025-11-14 19:39:32] Client REGISTER from 127.0.0.1:58520 fd=6
-[2025-11-14 19:39:32] Client connected: sahaj fd=6
-[2025-11-14 19:39:57] Client disconnected: sahaj fd=6
-[2025-11-14 19:39:59] Client REGISTER from 127.0.0.1:39542 fd=5
-[2025-11-14 19:39:59] Client connected: sahaj fd=5
-[2025-11-14 19:45:16] Client disconnected: sahaj fd=5
-[2025-11-14 19:45:19] Client REGISTER from 127.0.0.1:51022 fd=6
-[2025-11-14 19:45:19] Client connected: sahaj fd=6
-[2025-11-14 19:45:21] Received from sahaj: REQ_VIEW sahaj NULL
-
-[2025-11-14 19:45:23] Received from sahaj: REQ_LIST_USERS sahaj
-
-[2025-11-14 19:45:33] Client disconnected: sahaj fd=6
-[2025-11-14 19:45:44] Name Server listening...
-[2025-11-14 19:45:47] SS REGISTER from 127.0.0.1:42572 fd=4
-[2025-11-14 19:45:47] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:45:47] SS registration complete.
-[2025-11-14 19:45:47] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:45:50] Client REGISTER from 127.0.0.1:42586 fd=5
-[2025-11-14 19:45:50] Client connected: sahaj fd=5
-[2025-11-14 19:46:53] Client disconnected: sahaj fd=5
-[2025-11-14 19:47:01] Name Server listening...
-[2025-11-14 19:47:05] SS REGISTER from 127.0.0.1:56996 fd=4
-[2025-11-14 19:47:05] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:47:05] SS registration complete.
-[2025-11-14 19:47:05] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:47:09] Client REGISTER from 127.0.0.1:37186 fd=5
-[2025-11-14 19:47:09] Client connected: sahaj fd=5
-[2025-11-14 19:47:25] Name Server listening...
-[2025-11-14 19:47:28] SS REGISTER from 127.0.0.1:54110 fd=4
-[2025-11-14 19:47:28] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:47:28] SS registration complete.
-[2025-11-14 19:47:28] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:47:33] Client REGISTER from 127.0.0.1:54112 fd=5
-[2025-11-14 19:47:33] Client connected: sahajjj fd=5
-[2025-11-14 19:47:36] Received from sahajjj: REQ_LIST_USERS sahajjj
-
-[2025-11-14 19:47:58] Client disconnected: sahajjj fd=5
-[2025-11-14 19:48:08] Name Server listening...
-[2025-11-14 19:48:11] SS REGISTER from 127.0.0.1:50654 fd=4
-[2025-11-14 19:48:11] SS connected: 127.0.0.1:6001 fd=4
-[2025-11-14 19:48:11] SS registration complete.
-[2025-11-14 19:48:11] SS registration thread exiting (handover to request handlers).
-
-[2025-11-14 19:48:15] Client REGISTER from 127.0.0.1:50660 fd=5
-[2025-11-14 19:48:15] Client connected: sahaj fd=5
+[2025-11-19 22:06:20] Client disconnected: meet27 fd=5

@@ -91,6 +91,7 @@ void handle_stream(int ns_socket_fd, char* username, char** args);
 void handle_undo(int ns_socket_fd, char* username, char** args);
 void handle_write(int ns_socket_fd, char* username, char** args);
 void handle_easteregg(void);
+void handle_help(void);
 
 /* Utility helpers */
 static int send_all(int sockfd, const char* buf, size_t len) {
@@ -894,6 +895,8 @@ void handle_command(int ns_socket_fd, char* username, char* command, char** args
         handle_listrequests(ns_socket_fd, username, args);
     } else if (strcmp(command, "RESPONDREQUEST") == 0) {
         handle_respondrequest(ns_socket_fd, username, args);
+    } else if (strcmp(command, "HELP") == 0) {
+        handle_help();
     } else if (strcasecmp(command, "EASTEREGG") == 0) {
         handle_easteregg();
     } else {
@@ -920,6 +923,47 @@ static void escape_path(const char* in, char* out, size_t outsz) {
     if (j <= outsz) out[j] = '\0';
 }
 
+void handle_help(void) {
+    // Print a concise command reference. Keep widths consistent for readability.
+    printf("\n=== HELP: Command Reference ===\n");
+    printf("Core:\n");
+    printf("  VIEW [-a|-l|-al]                 List files (all, long, all+long).\n");
+    printf("  LIST                            List users currently connected.\n");
+    printf("  CREATE <file>                   Create empty file (owner only).\n");
+    printf("  DELETE <file>                   Delete a file (owner only).\n");
+    printf("  INFO <file>                     Show ACL + basic stats for file.\n");
+    printf("  READ <file>                     Read full file contents.\n");
+    printf("  STREAM <file>                   Stream words one-by-one.\n");
+    printf("  WRITE <file> <sentence_idx>     Lock sentence; then '<word_idx> <content>' lines; end with ETIRW.\n");
+    printf("  UNDO <file>                     Revert last WRITE (if available).\n");
+    printf("  EXEC <file>                     Execute a script (owner + exec permission).\n");
+    printf("\nAccess Control:\n");
+    printf("  ADDACCESS -R|-W <file> <user>   Grant read or write access.\n");
+    printf("  REMACCESS <file> <user>         Remove all access for user.\n");
+    printf("  REQUESTACCESS <file> <R|W>      Request R/W access from owner.\n");
+    printf("  LISTREQUESTS <file>             List pending access requests.\n");
+    printf("  RESPONDREQUEST <file> <user> <approve|deny> <R|W>  Owner responds to request.\n");
+    printf("\nFolders:\n");
+    printf("  CREATEFOLDER <path>             Create a folder path (owner becomes creator).\n");
+    printf("  MOVE <file> <folder>            Move file into folder (owner only).\n");
+    printf("  VIEWFOLDER <folder> [-l|-a|-al] View files inside folder.\n");
+    printf("  LISTFOLDERS [-a|-l]             List folders (all or long).\n");
+    printf("\nCheckpoints:\n");
+    printf("  CHECKPOINT <file> <tag>         Create checkpoint snapshot.\n");
+    printf("  LISTCHECKPOINTS <file>          List available checkpoint tags.\n");
+    printf("  VIEWCHECKPOINT <file> <tag>     Show file content at checkpoint.\n");
+    printf("  REVERT <file> <tag>             Revert file to checkpoint.\n");
+    printf("\nMisc:\n");
+    printf("  HELP                            Show this reference.\n");
+    printf("  EASTEREGG                       Surprise.\n");
+    printf("  exit                            Quit the client (Ctrl-D also works).\n");
+    printf("\nNotes:\n");
+    printf("  - Sentence and word indices are 0-based.\n");
+    printf("  - VIEW -l / -al columns: Filename, Words, Chars, Size(KB), Created, Last Access Time, Owner.\n");
+    printf("  - Use TAB/Arrow keys for basic history navigation.\n");
+    printf("\n=================================\n\n");
+}
+
 static int try_exec_terminal(const char* cmd) {
     // Try a list of common terminal emulators, preferring gnome-terminal
     // Return only on failure; on success, this replaces the process image.
@@ -940,7 +984,7 @@ void handle_easteregg(void) {
     char cwd[PATH_MAX];
     if (!getcwd(cwd, sizeof(cwd))) strcpy(cwd, ".");
     char mp3_path[PATH_MAX];
-    snprintf(mp3_path, sizeof(mp3_path), "%s/%s", cwd, "rick_roll.MP3");
+    snprintf(mp3_path, sizeof(mp3_path), "%s/%s", cwd, "media/rick_roll.MP3");
 
     int have_mp3 = file_exists(mp3_path);
 
