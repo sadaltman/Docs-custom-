@@ -192,21 +192,17 @@ This section documents key architectural decisions and implementation choices in
 - **EXEC command blocks** the client-handling thread until the script completes (no timeout or background execution).
 - Mutexes protect shared data structures (file maps, ACL metadata, lock lists, LRU cache).
 
-### 7. ACL Checking
-- **No ACL caching**: Access checks (`user_has_read`, `user_has_write` in `nameserver.c`) iterate over ACL arrays every time. O(n) lookup per permission check, not O(1).
-- Owner always has full read-write access; explicit ACL lists are checked only for non-owners.
-
-### 8. Write Protocol and Sentence Locking
+### 6. Write Protocol and Sentence Locking
 - **Sentence-level locking**: A WRITE session locks a single sentence at the Storage Server. The SS tracks active locks in `g_active_locks[]` and blocks overlapping WRITE attempts.
 - **Write staging**: Updates are accumulated in memory during the session, written to `.tmp` on `ETIRW`, then atomically renamed to the real file.
 - **Single-level undo**: The original sentence is backed up to `.undo` before overwrite. Only the last change can be undone (no multi-level undo history).
 - **Sentence re-segmentation**: After `ETIRW`, the updated sentence is re-split into sentences if periods/delimiters are inserted, so sentence boundaries are recomputed.
 
-### 9. Disconnect Handling
+### 7. Disconnect Handling
 - **No mid-WRITE cleanup**: If a client disconnects during a WRITE session without sending `ETIRW`, the lock remains until the Storage Server restarts or another write attempt clears stale locks.
 - Clients must complete the WRITE protocol or restart the SS to release abandoned locks.
 
-### 10. Packet Loss and Retries
+### 8. Packet Loss and Retries
 - **Basic retry mechanism implemented for critical operations**: 
   - Name Server to Storage Server communication (CREATE, DELETE, MOVE, CHECKPOINT commands) uses timeout-based retry.
   - Timeout: 5 seconds per attempt
@@ -216,24 +212,24 @@ This section documents key architectural decisions and implementation choices in
 - **recv_with_timeout()** utility in `common.h` handles socket timeout configuration
 - Data streaming operations (READ, STREAM) still assume reliable delivery once connection is established
 
-### 12. Name Server Failure Handling
+### 9. Name Server Failure Handling
 - **No NM (Name Server) crash recovery or leader election**. If the Name Server goes down, all clients lose the directory service and cannot locate files.
 - Folder registry (`folders.meta`) is persisted on disk and reloaded on NS restart, so folder information survives restarts.
 
-### 13. Delete and Lock Enforcement
+### 10. Delete and Lock Enforcement
 - **DELETE checks for sentence locks**: Before deleting a file, the Storage Server checks if any sentence in the file is currently locked by an active WRITE session.
 - If any sentence is locked, the deletion is prevented with an error message: "Sentence is locked, cannot delete."
 - Only the owner can delete files (permission check at Name Server level).
 
-### 15. Libraries and Portability
+### 11. Libraries and Portability
 - **POSIX-only libraries**: Code uses `<pthread.h>`, `<sys/socket.h>`, `<arpa/inet.h>`, `<dirent.h>`, `<sys/stat.h>`, etc. Designed for Linux/Unix environments only.
 - Not portable to Windows without a compatibility layer (e.g., Cygwin, WSL).
 
-### 16. Folder and File Sorting
+### 12. Folder and File Sorting
 - **LISTFOLDERS output is sorted alphabetically** by folder name using `qsort` with a static comparator (`cmp_folder_names`).
 - VIEW and VIEWFOLDER listings maintain registration order (first-come-first-served)
 
-### 19. Checkpoint Versioning
+### 13. Checkpoint Versioning
 - **No automatic version increment**. Each checkpoint requires an explicit unique tag (e.g., `v1`, `v2`).
 - Duplicate tags will overwrite the previous checkpoint file.
 
