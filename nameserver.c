@@ -1350,12 +1350,28 @@ void do_create(ClientInfo* ci, char** args) {
         send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Failed to contact Storage Server");
         return;
     }
+    
     char ack[BUF_CMD+1];
-    ssize_t n = recv(ss->socket_fd, ack, BUF_CMD, 0);
+    int retry_count = 0;
+    ssize_t n = -1;
+    
+    // Retry logic for receiving ACK
+    while (retry_count < MAX_RETRIES && n <= 0) {
+        n = recv_with_timeout(ss->socket_fd, ack, BUF_CMD, RECV_TIMEOUT_SEC);
+        if (n <= 0) {
+            retry_count++;
+            if (retry_count < MAX_RETRIES) {
+                // Resend command on timeout
+                send_line(ss->socket_fd, cmd);
+            }
+        }
+    }
+    
     pthread_mutex_unlock(&ss->socket_lock);
+    
     if (n <= 0) {
         pthread_mutex_unlock(&file_map_mutex);
-        send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Storage Server not responding");
+        send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Storage Server not responding after retries");
         return;
     }
     ack[n] = '\0';
@@ -1535,10 +1551,29 @@ void do_move(ClientInfo* ci, char** args) {
     if (hm_get(newn) >= 0) { send_error(ci->socket_fd, ERR_FILE_EXISTS, "Destination exists"); return; }
     StorageServerInfo* ss = file_map[idx].ss;
     char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_MOVE " %s %s\n", oldn, newn);
-    pthread_mutex_lock(&ss->socket_lock); send_line(ss->socket_fd, cmd);
-    char ack[BUF_CMD]; ssize_t n = recv(ss->socket_fd, ack, BUF_CMD, 0);
+    
+    pthread_mutex_lock(&ss->socket_lock);
+    send_line(ss->socket_fd, cmd);
+    
+    char ack[BUF_CMD];
+    int retry_count = 0;
+    ssize_t n = -1;
+    
+    // Retry logic for receiving ACK
+    while (retry_count < MAX_RETRIES && n <= 0) {
+        n = recv_with_timeout(ss->socket_fd, ack, BUF_CMD, RECV_TIMEOUT_SEC);
+        if (n <= 0) {
+            retry_count++;
+            if (retry_count < MAX_RETRIES) {
+                // Resend command on timeout
+                send_line(ss->socket_fd, cmd);
+            }
+        }
+    }
+    
     pthread_mutex_unlock(&ss->socket_lock);
-    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_MOVE"); return; }
+    
+    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_MOVE after retries"); return; }
     ack[n] = '\0';
     if (strncmp(ack, KW_ACK_MOVE, strlen(KW_ACK_MOVE)) != 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Bad ACK_MOVE"); return; }
     // Parse status token at end
@@ -1666,18 +1701,50 @@ void do_delete(ClientInfo* ci, char** args) {
         send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Failed to contact Storage Server");
         return;
     }
+    
     char ack[BUF_CMD+1];
-    ssize_t n = recv(ss->socket_fd, ack, BUF_CMD, 0);
+    int retry_count = 0;
+    ssize_t n = -1;
+    
+    // Retry logic for receiving ACK
+    while (retry_count < MAX_RETRIES && n <= 0) {
+        n = recv_with_timeout(ss->socket_fd, ack, BUF_CMD, RECV_TIMEOUT_SEC);
+        if (n <= 0) {
+            retry_count++;
+            if (retry_count < MAX_RETRIES) {
+                // Resend command on timeout
+                send_line(ss->socket_fd, cmd);
+            }
+        }
+    }
+    
     pthread_mutex_unlock(&ss->socket_lock);
+    
     if (n <= 0) {
         pthread_mutex_unlock(&file_map_mutex);
-        send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Storage Server not responding");
+        send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Storage Server not responding after retries");
         return;
     }
     ack[n] = '\0';
     if (strncmp(ack, KW_ACK_DELETE, strlen(KW_ACK_DELETE)) != 0) {
         pthread_mutex_unlock(&file_map_mutex);
         send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Storage Server failed");
+        return;
+    }
+    
+    // Check if deletion failed (e.g., due to locked sentences)
+    if (strstr(ack, "FAIL")) {
+        pthread_mutex_unlock(&file_map_mutex);
+        // Extract error message from ack
+        char* msg_start = strstr(ack, "FAIL");
+        if (msg_start) {
+            msg_start += 5; // skip "FAIL "
+            char* newline = strchr(msg_start, '\n');
+            if (newline) *newline = '\0';
+            send_error(ci->socket_fd, ERR_LOCKED, msg_start);
+        } else {
+            send_error(ci->socket_fd, ERR_LOCKED, "Cannot delete file");
+        }
         return;
     }
 
@@ -1978,9 +2045,26 @@ void do_checkpoint(ClientInfo* ci, char** args) {
     pthread_mutex_lock(&ss->socket_lock);
     char cmd[BUF_CMD]; snprintf(cmd, sizeof(cmd), KW_CMD_CHECKPOINT " %s %s\n", fname, tag);
     if (send_line(ss->socket_fd, cmd) < 0) { pthread_mutex_unlock(&ss->socket_lock); send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Failed to contact Storage Server"); return; }
-    char ack[BUF_CMD]; ssize_t n = recv(ss->socket_fd, ack, sizeof(ack)-1, 0);
+    
+    char ack[BUF_CMD];
+    int retry_count = 0;
+    ssize_t n = -1;
+    
+    // Retry logic for receiving ACK
+    while (retry_count < MAX_RETRIES && n <= 0) {
+        n = recv_with_timeout(ss->socket_fd, ack, sizeof(ack)-1, RECV_TIMEOUT_SEC);
+        if (n <= 0) {
+            retry_count++;
+            if (retry_count < MAX_RETRIES) {
+                // Resend command on timeout
+                send_line(ss->socket_fd, cmd);
+            }
+        }
+    }
+    
     pthread_mutex_unlock(&ss->socket_lock);
-    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_CHECKPOINT"); return; }
+    
+    if (n <= 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "No ACK_CHECKPOINT after retries"); return; }
     ack[n] = '\0';
     if (strncmp(ack, KW_ACK_CHECKPOINT, strlen(KW_ACK_CHECKPOINT)) != 0) { send_error(ci->socket_fd, ERR_SS_COMMUNICATION, "Bad ACK_CHECKPOINT"); return; }
     // Forward simplified result to client

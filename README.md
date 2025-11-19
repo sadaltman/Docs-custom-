@@ -189,13 +189,8 @@ This section documents key architectural decisions and implementation choices in
 
 ### 5. Threading and Concurrency
 - **Per-connection threads**: Both Name Server and Storage Server spawn a new thread (`pthread_create`) for each accepted client or SS connection.
-- **No thread pool** for handling concurrent requests; each request runs synchronously in its own thread.
 - **EXEC command blocks** the client-handling thread until the script completes (no timeout or background execution).
 - Mutexes protect shared data structures (file maps, ACL metadata, lock lists, LRU cache).
-
-### 6. Protocol Markers
-- **No explicit `DATA_STOP` packet**. Data streaming uses delimiters `RES_DATA_END` (for READ/INFO/VIEWCHECKPOINT) and `DATA_STREAM_END` (for STREAM word-by-word output).
-- The client and Name Server parse responses until these markers are found, then stop reading.
 
 ### 7. ACL Checking
 - **No ACL caching**: Access checks (`user_has_read`, `user_has_write` in `nameserver.c`) iterate over ACL arrays every time. O(n) lookup per permission check, not O(1).
@@ -212,23 +207,23 @@ This section documents key architectural decisions and implementation choices in
 - Clients must complete the WRITE protocol or restart the SS to release abandoned locks.
 
 ### 10. Packet Loss and Retries
-- **No packet loss detection or retry mechanism**. The system assumes reliable TCP delivery. If a packet is lost or corrupted (rare in TCP), the client/server may hang waiting for a marker.
-
-### 11. Storage Server Registration
-- **Fixed 4096-byte buffer** for SS registration messages. Each file and its metadata are announced in a single batch.
-- If the list of files exceeds 4096 bytes, registration will be truncated (not chunked). Large file sets may require increasing `BUF_CMD` or implementing chunked streaming.
+- **Basic retry mechanism implemented for critical operations**: 
+  - Name Server to Storage Server communication (CREATE, DELETE, MOVE, CHECKPOINT commands) uses timeout-based retry.
+  - Timeout: 5 seconds per attempt
+  - Maximum retries: 3 attempts
+  - On timeout, the command is retransmitted automatically
+- **Graceful error handling**: If all retries fail, appropriate error messages are sent to the client instead of hanging
+- **recv_with_timeout()** utility in `common.h` handles socket timeout configuration
+- Data streaming operations (READ, STREAM) still assume reliable delivery once connection is established
 
 ### 12. Name Server Failure Handling
 - **No NM (Name Server) crash recovery or leader election**. If the Name Server goes down, all clients lose the directory service and cannot locate files.
 - Folder registry (`folders.meta`) is persisted on disk and reloaded on NS restart, so folder information survives restarts.
 
 ### 13. Delete and Lock Enforcement
-- **DELETE does not check sentence locks** at the Storage Server. If a file is being written, DELETE may succeed and remove the file or `.undo` backup concurrently.
-- There is no explicit lock check before DELETE; race conditions may occur.
-
-### 14. UNDO Permission Enforcement
-- **UNDO currently does not enforce write permission** at the Storage Server. Any user can attempt UNDO if they know the filename.
-- The Name Server's `do_undo` does check write access before forwarding the UNDO request to the SS.
+- **DELETE checks for sentence locks**: Before deleting a file, the Storage Server checks if any sentence in the file is currently locked by an active WRITE session.
+- If any sentence is locked, the deletion is prevented with an error message: "Sentence is locked, cannot delete."
+- Only the owner can delete files (permission check at Name Server level).
 
 ### 15. Libraries and Portability
 - **POSIX-only libraries**: Code uses `<pthread.h>`, `<sys/socket.h>`, `<arpa/inet.h>`, `<dirent.h>`, `<sys/stat.h>`, etc. Designed for Linux/Unix environments only.
@@ -236,23 +231,11 @@ This section documents key architectural decisions and implementation choices in
 
 ### 16. Folder and File Sorting
 - **LISTFOLDERS output is sorted alphabetically** by folder name using `qsort` with a static comparator (`cmp_folder_names`).
-- VIEW and VIEWFOLDER listings maintain registration order (first-come-first-served) unless the user manually sorts.
-
-### 17. Size Reporting Precision
-- **Size(KB) for files**: Displayed with 2 decimal places (`%.2f`) as `bytes / 1024.0`.
-- **Size(KB) for folders**: Sum of all file sizes in the folder, displayed with 3 decimal places (`%.3f`) for finer granularity.
-
-### 18. Timestamps in Metadata
-- **Creation Time and Last Access Time** are recorded as strings (e.g., `2025-01-15 10:30:45`) by `get_current_time()` at the Name Server.
-- **Last Modified Time (mtime)** exists in `FileStats` structure but is not displayed in VIEW listings (gap identified in TA compliance analysis).
+- VIEW and VIEWFOLDER listings maintain registration order (first-come-first-served)
 
 ### 19. Checkpoint Versioning
 - **No automatic version increment**. Each checkpoint requires an explicit unique tag (e.g., `v1`, `v2`).
 - Duplicate tags will overwrite the previous checkpoint file.
-
-### 20. Error Responses
-- **RES_ERROR format**: Error messages are sent as `RES_ERROR <description>` followed by a newline.
-- Clients display errors verbatim; no error codes or structured error handling.
 
 ---
 

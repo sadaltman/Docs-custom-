@@ -77,3 +77,21 @@ READ myfile2.txt
 READ myfile1.txt
 READ logworks.txt
 READ new4.txt
+VIEW -al
+ls
+LIST
+VIEW 
+VIEW -l
+DELETE logworks.txt
+VIEW -a;
+VIEW -al
+VIEW -l
+READ logworks.txt
+CREATE check1.txt
+CREATE c1.txt
+ADDACCESS -W c1.txt shivanshsantoki
+ADDACCESS -W c1.txt sahaj
+WRITE c1.txt 0
+READ c1.txt
+DELETE c1.txt
+READ c1.txt

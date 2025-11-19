@@ -34,3 +34,12 @@ LISTFOLDERS -al
 LISTFOLDERS -l
 LISTFOLDERS
 VIEWFOLDER hello
+VIEW -l
+DELETE logworks.txt
+WRITE logworks.txt 0
+READ logworks.txt
+VIEW
+VIEW -l
+WRITE c1.txt
+WRITE c1.txt 2
+READ c1.txt

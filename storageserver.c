@@ -69,6 +69,16 @@ static int is_locked(const char* filename, int sentence_num) {
     return 0;
 }
 
+// Helper: check if ANY sentence of a file is currently locked
+static int has_any_lock(const char* filename) {
+    for (int i = 0; i < g_active_lock_count; ++i) {
+        if (strcmp(g_active_locks[i].filename, filename) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Session-scoped write context to keep a locked sentence stable during a write session
 typedef struct {
     char filename[100];
@@ -664,6 +674,19 @@ static void do_create(const char* filename, const char* owner) {
 }
 
 static void do_delete(const char* filename) {
+    // Check if any sentence of the file is locked
+    pthread_mutex_lock(&g_lock_list_mutex);
+    int locked = has_any_lock(filename);
+    pthread_mutex_unlock(&g_lock_list_mutex);
+    
+    if (locked) {
+        // File has active write locks, cannot delete
+        char ack[BUF_CMD]; 
+        snprintf(ack, sizeof(ack), KW_ACK_DELETE " %s FAIL Sentence is locked, cannot delete\n", filename); 
+        send_line(g_ns_socket_fd, ack);
+        return;
+    }
+    
     char files_dir[512], meta_dir[512];
     build_path(files_dir, sizeof(files_dir), g_data_dir, "files");
     build_path(meta_dir, sizeof(meta_dir), g_data_dir, "meta");
