@@ -163,6 +163,79 @@ This client prints server messages as received and handles multi-chunk data corr
 - When you change permissions via `ADDACCESS` or `REMACCESS`, the Name Server updates its in-memory ACL and also instructs the Storage Server to persist the change to the `.meta` file.
 - Users currently exist only in Name Server memory (ephemeral). Files and ACLs persist on disk at the Storage Server.
 
+## Automated Stress Tests
+
+Python-based stress tests under `tests/` simulate network partitions and concurrent editor clashes to validate server fault tolerance and lock recovery.  The test harness speaks the same TCP protocol as the C client, so no stubs or mocks are needed — it exercises the real Name Server and Storage Servers.
+
+### Prerequisites
+
+- Python 3.9+
+- A running Name Server and at least one Storage Server:
+
+```
+./nameserver 5001
+./storageserver 127.0.0.1 5001 6001 ./data
+```
+
+### Running
+
+```bash
+# All tests (orchestrator)
+python tests/run_stress_tests.py
+
+# Or via pytest
+python -m pytest tests/ -v
+
+# Individual suites
+python tests/test_concurrent_editors.py
+python tests/test_network_partitions.py
+```
+
+Override defaults via environment variables:
+
+```bash
+NS_IP=10.0.0.5 NS_PORT=5001 N_CLIENTS=16 python tests/run_stress_tests.py
+```
+
+### Test Suites
+
+#### Concurrent Editor Clashes (`test_concurrent_editors.py`)
+
+| Test | What it validates |
+|------|-------------------|
+| **Lock Contention** | N clients race to WRITE-lock the same sentence — exactly 1 wins, rest get `ERR_LOCKED` |
+| **Parallel Disjoint Writes** | N clients each lock different sentences concurrently; all commits must persist |
+| **Create / Delete Race** | Tight interleaving of CREATE + DELETE on the same filename; server must never return malformed data |
+| **Lock-Hold Rejection** | Client A holds a lock; Client B's attempt is rejected; after release B succeeds |
+| **Reads During Write** | Concurrent READs while a WRITE session is open return consistent (pre-write) content |
+| **Thundering Herd** | 2×N clients issue mixed operations (READ, VIEW, STREAM, INFO) simultaneously |
+
+#### Network Partitions & Fault Tolerance (`test_network_partitions.py`)
+
+| Test | What it validates |
+|------|-------------------|
+| **SS Disconnect Mid-Write** | Socket closed during active WRITE session — file stays at pre-write state, no corruption |
+| **NS Disconnect After Location** | NS connection severed after `RES_LOCATION` — direct SS read still succeeds |
+| **Stale Lock After Crash** | Client crashes without `CMD_WRITE_RELEASE`; server stays consistent, file remains readable |
+| **Reconnect Storm** | N×10 rapid connect/register/disconnect cycles — server must survive with ≥80% success |
+| **Half-Open Connections** | Malformed & partial payloads (binary junk, missing args, empty data) — server stays alive |
+| **Checkpoint Integrity / Partition** | Partition during `REVERT` — file is either fully reverted or fully unchanged, never corrupt |
+| **Concurrent Checkpoint + Write** | Simultaneous checkpoint and write on the same file — both complete without hang or corruption |
+
+### Architecture
+
+```
+tests/
+├── __init__.py                    # Package marker
+├── conftest.py                    # Shared pytest fixtures
+├── protocol.py                    # Socket-level protocol helpers (DocsClient)
+├── run_stress_tests.py            # Top-level orchestrator
+├── test_concurrent_editors.py     # Concurrent editor clash scenarios
+└── test_network_partitions.py     # Network partition simulations
+```
+
+`protocol.py` implements a `DocsClient` class — a pure-Python programmatic clone of the C client.  It speaks the exact same line-based TCP protocol (`REGISTER`, `REQ_CREATE`, `REQ_WRITE_LOCK`, `DATA_WRITE_UPDATE`, `CMD_WRITE_RELEASE`, etc.) and opens the same connection patterns (persistent NS socket, ephemeral SS sockets).
+
 ## Assumptions
 
 This section documents key architectural decisions and implementation choices in the codebase:
